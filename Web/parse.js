@@ -1,5 +1,5 @@
 'use strict';
-function parseArtwork(input) {
+function parseArtwork(input, Path=Path2D) {
     // Keep one character per byte. TextDecoder('latin1') performs Windows-1252
     // substitutions, which would corrupt raster data and the text engine stream.
     function binary(a) {
@@ -316,7 +316,7 @@ function parseArtwork(input) {
         }else if(['m','l','L','c','C','V','v','Y','y'].includes(op)){
             let v=tokens.slice(0,-1).map(Number)
             if(!v.every(Number.isFinite))continue
-            if(op==='m'&&!shape)shape={path:new Path2D(),box:null,complex:compound}
+            if(op==='m'&&!shape)shape={path:new Path(),box:null,complex:compound}
             if(!shape)continue
             if(op==='m')shape.path.moveTo(v[0],v[1])
             else if(op.toLowerCase()==='l')shape.path.lineTo(v[0],v[1])

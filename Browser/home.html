@@ -1,0 +1,27 @@
+<input id="files" type="file" hidden multiple accept=".ai,.ait,.pdf,.eps">
+<input id="directory" type="file" hidden webkitdirectory multiple>
+<dialog id="catalog"><div class="dhead"><strong>選取要開啟的圖稿</strong><button id="cancelChoice" aria-label="取消" data-i="x"></button></div><div id="choices"></div></dialog>
+<section id="home">
+  <div class="landing">
+    <div class="scene" aria-hidden="true">
+      <div class="sheet back"></div><div class="sheet mid"></div>
+      <div class="sheet print"><img width="800" height="640" src="scene.svg" alt="">
+        <i></i><i></i><i></i><i></i>
+        <svg class="handles" viewBox="0 0 800 640" fill="none">
+          <path d="M-22 462C140 410 219 596 439 529Q608 480 784 509" stroke="#f8eeff" stroke-width="3"/>
+          <path d="M270 580 611 476" stroke="#e4d8ff" stroke-width="2"/>
+          <path d="M431 521h16v16h-16z" fill="#fff" stroke="#8460ff" stroke-width="3"/>
+          <g stroke="#efeaff" stroke-width="2.5" fill="#946aff"><circle cx="270" cy="580" r="8"/><circle cx="611" cy="476" r="8"/></g>
+          <path d="M449 536l14 68 15-22 19 26 11-8-18-26 26-5Z" fill="#171722" stroke="white" stroke-linejoin="round" stroke-width="4"/>
+        </svg>
+      </div>
+    </div>
+    <div class="welcome">
+      <h1>拖入 <span>.ai</span> 圖稿</h1>
+      <p>逐頁查看畫板、展開圖層，或在圖稿中搜尋文字。</p>
+      <div class="openers"><button class="primary" id="browse" data-i="open">開啟檔案</button><button id="folder" data-i="group">開啟資料夾</button></div>
+      <p class="tip">有外部圖片？請選取包含 .ai 及 Links 的資料夾。</p>
+    </div>
+  </div>
+  <div class="privacy" data-i="shield">檔案只在瀏覽器內處理，不會上傳</div>
+</section>

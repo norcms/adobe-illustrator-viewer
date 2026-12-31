@@ -15,3 +15,9 @@ Fonts/
 *.zip
 .env
 .env.*
+
+# Browser build and local verification
+node_modules/
+Browser/dist/
+.playwright-cli/
+output/playwright/

@@ -1,6 +1,20 @@
 # LayerPeek 1.1
 
-Apple Silicon Mac 的本機 AI 圖稿檢視器。檢視器只讀取圖稿，沒有儲存或修改原稿的指令。可直接開啟 `outputs/LayerPeek.app`。不需要 Illustrator、Node.js 或 Python。
+LayerPeek 可以在瀏覽器或 Apple Silicon Mac 上檢視 Illustrator 圖稿，不會修改原檔，也不需要安裝 Illustrator。
+
+## 網頁版
+
+用 Docker Compose 在專案根目錄啟動服務。
+
+```sh
+docker compose up -d --build --wait
+```
+
+開啟 [http://127.0.0.1:8787](http://127.0.0.1:8787)。瀏覽器會在本機解析檔案。若圖稿使用外部圖片，按「開啟資料夾」選取包含 .ai 和 Links 的上層資料夾。點「試用範例」可直接查看一幅八層插畫。詳見[網頁版操作及部署說明](Browser/README.md)。
+
+## Mac 桌面版
+
+建置後直接開啟 `outputs/LayerPeek.app`，不需要 Docker、Node.js 或 Python。下文為桌面版說明。
 
 ## 1.1 更新
 

@@ -1,0 +1,12 @@
+{
+  "name": "layerpeek-web",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fflate": "0.8.2",
+    "fzstd": "0.1.1",
+    "pdf-lib": "1.17.1",
+    "pdfjs-dist": "5.6.205"
+  }
+}
