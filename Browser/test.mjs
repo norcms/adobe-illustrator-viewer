@@ -8,6 +8,13 @@ import {PDFDocument,PDFName} from 'pdf-lib'
 import {fileURLToPath} from 'node:url'
 process.chdir(fileURLToPath(new URL('./dist/',import.meta.url)))
 
+const html=readFileSync('index.html','utf8')
+assert(html.includes('<title>Illustrator File Viewer</title>'))
+assert(html.includes('<script type="module" src="ui.js"></script>'))
+for(const file of ['ui.js','browser.js','parse.js','read-worker.js','image-worker.js','style.css']){
+    const source=readFileSync(file,'utf8')
+    assert(source.length>0, file+' is missing or empty')
+}
 const sample=readFileSync('sample.ai')
 async function inspect(bytes){
     let message

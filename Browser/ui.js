@@ -1,4 +1,5 @@
-'use strict';
+import {createFileController,copyText} from './browser.js'
+
 function start(){
     const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)]
     const make=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
@@ -24,8 +25,6 @@ function start(){
         s.append(p);return s
     }
     for(const el of $$('[data-i]')){el.prepend(icon(el.dataset.i));if(el.title)el.setAttribute('aria-label',el.title)}
-    const host=window.layerHost
-    const send=(action,text)=>host?host.send(action,text):window.webkit.messageHandlers.app.postMessage({action,text})
     function button(key,label,fn,show=false){
         const b=make('button');b.title=label;b.setAttribute('aria-label',label)
         if(key)b.append(icon(key));if(show)b.append(label)
@@ -33,7 +32,7 @@ function start(){
     }
     const canvas=$('#paper'),stage=$('#stage'),tree=$('#tree'),film=$('#film')
     const ctx=canvas.getContext('2d')
-    let doc=null,idx=0,selection=null,solo=null,tab='layer',expanded=new Set(),epoch=0,limit=300
+    let doc=null,idx=0,selection=null,solo=null,tab='layer',expanded=new Set(),limit=300
     let zoom=1,dx=0,dy=0,auto=true,mode='native',drag=null,space=false
     let messageID,frameID,thumbID
     const typeName={layer:'圖層',group:'群組',text:'文字',path:'向量路徑',image:'影像',pdf:'PDF 圖層'}
@@ -195,7 +194,7 @@ function start(){
         if(mini?(b.mini||b.low):(b.pending||b.pixels>=size))return
         if(mini)b.low=true;else b.pending=true
         try{
-            const img=host?await d.renderPage(b.page,size):await image(d.base+'page/'+(b.page+1)+'/'+size)
+            const img=await d.renderPage(b.page,size)
             if(d!==doc)return
             if(mini){b.mini=img;thumbnail(b)}
             else{
@@ -385,7 +384,7 @@ function start(){
             actions.append(f)
         }
         actions.append(button('copy',o.text?'複製文字':'複製名稱',async()=>{
-            try{await send('copy',o.text||o.name);notify('已複製')}
+            try{await copyText(o.text||o.name);notify('已複製')}
             catch{notify('請選取側欄文字手動複製。')}
         },true))
         info.append(actions)
@@ -435,8 +434,6 @@ function start(){
         if(k==='panel')$('aside').hidden=!$('aside').hidden
     }
     const bindClick=(id,fn)=>$('#'+id).onclick=fn
-    for(const x of ['open','browse'])bindClick(x,()=>send('open'))
-    bindClick('reload',()=>send('reload'))
     bindClick('dismiss',()=>$('#about').close())
     bindClick('info',fileInfo)
     bindClick('mode',()=>{
@@ -554,7 +551,7 @@ function start(){
                 const size=Math.min(maxPixels.get(key),Math.floor(Math.sqrt(budget)))
                 if(size<128)continue
                 let img
-                try{img=host?await d.readLink(key,size):await image(d.base+'link/'+size+'/'+encodeURIComponent(key))}catch{}
+                try{img=await d.readLink(key,size)}catch{}
                 if(doc!==d)return
                 if(img)budget-=(img.naturalWidth||img.width)*(img.naturalHeight||img.height)
                 files.set(key,img)
@@ -566,23 +563,8 @@ function start(){
         }
         if(doc===d){flush();thumbs();details()}
     }
-    async function load(meta){
-        const serial=epoch
-        const base='layerpeek://app/'+meta.id+'/'
-        let d={boards:[],root:{children:[]},layers:[],stories:[],images:[],nodes:[],warnings:[]}
-        if(meta.parsed)d=meta.parsed
-        else if(meta.native){
-            try{
-                const response=await fetch(base+'data')
-                const bytes=await response.arrayBuffer()
-                if(epoch!==serial)return
-                d=parseArtwork(bytes)
-            }catch(error){
-                send('log',String(error)+' '+error.stack)
-                d.warnings.push('未能解碼原生物件。')
-            }
-        }
-        if(serial!==epoch)return
+    async function load(meta,isCurrent){
+        const d=meta.parsed??{boards:[],root:{children:[]},layers:[],stories:[],images:[],nodes:[],warnings:[]}
         const hasNative=d.root.children.some(n=>n.box)&&d.boards.length>0
         const pages=meta.pages||[]
         const aligned=!!(hasNative&&pages.length===d.boards.length&&pages.every(([w,h],i)=>Math.abs(d.boards[i].w-w)<2&&Math.abs(d.boards[i].h-h)<2))
@@ -592,8 +574,7 @@ function start(){
             if(!aligned)d.boards=pages.map(([w,h],n)=>({name:'頁面 '+(n+1),x:0,y:h,w,h}))
         }else if(hasNative)display='native'
         else if(meta.thumbnail){
-            const img=await image(host?meta.thumbnail:base+'thumbnail')
-            if(epoch!==serial)return
+            const img=await image(meta.thumbnail)
             display='thumb';d.boards=[{name:'檔案縮圖',x:0,y:img.height,w:img.width,h:img.height,img}]
             d.warnings.push('只有低解像度的檔內縮圖可供顯示。')
         }else if(d.layers.length){
@@ -603,8 +584,8 @@ function start(){
         }else throw Error('找不到可顯示的圖稿，這個 AI 版本可能尚未支援。')
         if(!d.boards.every(b=>Number.isFinite(b.w)&&Number.isFinite(b.h)&&b.w>0&&b.h>0))throw Error('無法讀取畫板尺寸。')
         d.boards.forEach((b,i)=>b.page=i)
-        if(serial!==epoch)return
-        doc=Object.assign(d,{name:meta.name,size:meta.size,base,native:meta.native,aligned,renderPage:meta.renderPage,readLink:meta.readLink,
+        if(!isCurrent())return
+        doc=Object.assign(d,{name:meta.name,size:meta.size,native:meta.native,aligned,renderPage:meta.renderPage,readLink:meta.readLink,
             pdfLayers:(meta.pdfLayers||[]).map((name,i)=>({type:'pdf',id:-i-1,children:[],name,visible:true}))})
         mode=display;tab='layer';idx=0;solo=selection=null;expanded=new Set()
         if(doc.layers.length===1){
@@ -621,37 +602,22 @@ function start(){
         // Prefer a selected overview when the original file also contains its individual panels.
         const overview=doc.boards.findIndex(b=>b.selected&&doc.boards.some(p=>p!==b&&p.w*p.h<b.w*b.h*.8&&p.x>=b.x&&p.x+p.w<=b.x+b.w&&p.y<=b.y&&p.y-p.h>=b.y-b.h))
         makeStrip();switchTo(Math.max(0,overview))
-        host?.displayed(doc)
-        if(doc.warnings.length)notify(doc.warnings[0])
-        await links(doc)
-        if(serial===epoch)send('report',{boards:doc.boards.length,layers:doc.layers.map(o=>o.name),stories:doc.stories.length,images:doc.images.length,mode,links:doc.images.filter(o=>o.high).length})
+        const opened=doc
+        files.displayed(opened)
+        if(opened.warnings.length)notify(opened.warnings[0])
+        await links(opened)
+        return opened
     }
-    window.receive=async({action,value})=>{
-        if(action==='loading'){
-            epoch++
-            $('#about').close()
-            $('#message').hidden=true;$('#loading').hidden=false
-        }else if(action==='close'){
-            epoch++;doc=null;solo=selection=null;expanded.clear()
-            observer.disconnect();film.replaceChildren();tree.replaceChildren()
-            $('#details').replaceChildren();$('#choose').replaceChildren();$('#query').value=''
-            $('#filename').textContent='AI 圖稿檢視器';$('#filename').title=''
-            $('main').hidden=true;$('#home').hidden=false
-            document.body.classList.remove('opened')
-            canvas.width=canvas.height=0
-        }else if(action==='document'){
-            const token=epoch
-            try{
-                const promise=load(value)
-                setTimeout(()=>{if(token===epoch)$('#loading').hidden=true},140)
-                await promise
-            }catch(e){notify(e.message);send('log',String(e)+' '+e.stack);send('report',{error:e.message})}
-            finally{if(token===epoch)$('#loading').hidden=true}
-        }else if(action==='error'){
-            $('#loading').hidden=true;notify(value);send('report',{error:value})
-        }else if(action==='command')commands(value)
+    function close(){
+        doc=null;solo=selection=null;expanded.clear()
+        observer.disconnect();film.replaceChildren();tree.replaceChildren()
+        $('#details').replaceChildren();$('#choose').replaceChildren();$('#query').value=''
+        $('#filename').textContent='';$('#filename').title=''
+        $('main').hidden=true;$('#home').hidden=false;$('#message').hidden=true
+        document.body.classList.remove('opened')
+        canvas.width=canvas.height=0
     }
-    window.addEventListener('error',e=>send('log',e.message+' '+e.lineno))
-    send('ready')
+    const files=createFileController({load,close,command:commands,notify})
+    files.setup()
 }
 start()

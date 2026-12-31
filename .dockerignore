@@ -1,10 +1,5 @@
 **
 !Dockerfile
-!Web/
-!Web/index.html
-!Web/style.css
-!Web/parse.js
-!Web/ui.js
 !Browser/
 !Browser/package.json
 !Browser/package-lock.json

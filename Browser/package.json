@@ -1,8 +1,12 @@
 {
-  "name": "layerpeek-web",
+  "name": "illustrator-file-viewer",
   "version": "1.1.0",
   "private": true,
   "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node test.mjs"
+  },
   "dependencies": {
     "fflate": "0.8.2",
     "fzstd": "0.1.1",

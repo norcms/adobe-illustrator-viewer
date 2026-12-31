@@ -365,4 +365,3 @@ function parseArtwork(input, Path=Path2D) {
     if(nodes.some(n=>n.incomplete))warnings.push('部分文字缺少定位資料')
     return {boards,root,nodes,layers,stories,images,warnings}
 }
-if(typeof module!=='undefined')module.exports=parseArtwork;

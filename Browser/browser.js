@@ -1,16 +1,12 @@
-'use strict'
-window.layerHost=(()=>{
+const appName=document.title
+
+export function createFileController({load,close,command,notify}){
+
     const $=sel=>document.querySelector(sel)
-    const receive=(action,value)=>window.receive({action,value})
-    let request,active,dragDepth=0,timer
+    let request,active,dragDepth=0
     const apple=/Mac|iPad|iPhone/.test(navigator.platform)
     const key=s=>s.normalize('NFC').toLowerCase()
     const status=text=>$('#progress').textContent=text
-    function flash(text){
-        clearTimeout(timer)
-        $('#message').textContent=text;$('#message').hidden=false
-        timer=setTimeout(()=>$('#message').hidden=true,4400)
-    }
     function release(job){
         if(!job)return
         job.closed=true
@@ -94,12 +90,14 @@ window.layerHost=(()=>{
         cancel()
         const job=request={entry,file:entry.file,assets,loaded:0,worker:new Worker('read-worker.js')}
         $('#catalog').close()
-        receive('loading',job.file.name)
+        $('#about').close()
+        $('#message').hidden=true
+        $('#loading').hidden=false
         status('正在讀取檔案…')
         const failed=msg=>{
             if(request!==job)return
             cancel()
-            receive('error',msg||'未能開啟圖稿。')
+            notify(msg||'未能開啟圖稿。')
         }
         job.worker.onerror=()=>failed('讀取程式無法啟動，請重新整理網頁後再試。')
         job.worker.onmessage=async({data:{progress,meta,error}})=>{
@@ -111,7 +109,8 @@ window.layerHost=(()=>{
                 hydrate(meta)
                 meta.readLink=(name,size)=>match(job,name,size)
                 meta.renderPage=(idx,size)=>page(job,idx,size)
-                await receive('document',meta)
+                const opened=await load(meta,()=>request===job)
+                if(active===job)finish(opened)
                 if(request===job)cancel()
             }catch(e){failed(e.message)}
         }
@@ -132,7 +131,7 @@ window.layerHost=(()=>{
         let choices=list.filter(x=>/\.(ai|ait)$/i.test(x.file.name))
         if(!choices.length)choices=list.filter(x=>/\.pdf$/i.test(x.file.name))
         if(!choices.length)choices=list.filter(x=>/\.eps$/i.test(x.file.name)&&!/(^|\/)Links\//i.test(x.path))
-        if(!choices.length)return flash('找不到 .ai 或 PDF 檔案，請選取包含圖稿的資料夾。')
+        if(!choices.length)return notify('找不到 .ai 或 PDF 檔案，請選取包含圖稿的資料夾。')
         if(choices.length===1)return openEntry(choices[0],list)
         const picker=$('#choices')
         picker.replaceChildren()
@@ -171,8 +170,8 @@ window.layerHost=(()=>{
         $('#cancel').onclick=cancel
         $('#cancelChoice').onclick=()=>$('#catalog').close()
         $('#back').onclick=()=>{
-            cancel();release(active);active=null;receive('close')
-            $('#pair').hidden=true;document.title='LayerPeek · Illustrator 圖稿檢視器'
+            cancel();release(active);active=null;close()
+            $('#pair').hidden=true;document.title=appName
         }
         $('#sample').onclick=async()=>{
             try{
@@ -180,7 +179,7 @@ window.layerHost=(()=>{
                 if(!r.ok)throw Error()
                 const file=new File([await r.blob()],'Seaside.ai')
                 select(fromFiles([file]))
-            }catch{flash('未能載入範例。')}
+            }catch{notify('未能載入範例。')}
         }
         window.addEventListener('keydown',e=>{
             if(e.key==='Escape'&&!$('#loading').hidden){cancel();return}
@@ -188,7 +187,7 @@ window.layerHost=(()=>{
                 if(e.key.toLowerCase()==='o'){e.preventDefault();(e.shiftKey?folderInput:fileInput).click()}
                 if(!active||$('#about').open||$('#catalog').open)return
                 const cmd={f:'find','0':'fit','1':'actual','=':'in','+':'in','-':'out','[':'prev',']':'next','\\':'panel'}[e.key.toLowerCase()]
-                if(cmd){e.preventDefault();e.stopImmediatePropagation();receive('command',cmd)}
+                if(cmd){e.preventDefault();e.stopImmediatePropagation();command(cmd)}
             }
         },true)
         const dragging=e=>e.dataTransfer?.types?.includes('Files')
@@ -208,9 +207,9 @@ window.layerHost=(()=>{
             try{
                 const list=[]
                 for(const item of entries)await collect(item,list)
-                if(list.length>=8000)return flash('資料夾內檔案太多，請選取較小的圖稿資料夾。')
+                if(list.length>=8000)return notify('資料夾內檔案太多，請選取較小的圖稿資料夾。')
                 select(list)
-            }catch{flash('未能讀取拖入的資料夾，請按「開啟資料夾」再試。')}
+            }catch{notify('未能讀取拖入的資料夾，請按「開啟資料夾」再試。')}
         })
         if(!apple)for(const el of document.querySelectorAll('[title],kbd')){
             if(el.title){
@@ -219,15 +218,15 @@ window.layerHost=(()=>{
             }
             if(el.tagName==='KBD')el.textContent=el.textContent.replaceAll('⌘','Ctrl + ')
         }
-        $('#reload').title='重新讀取所選檔案'
-        $('#reload').setAttribute('aria-label',$('#reload').title)
+        for(const id of ['#open','#browse'])$(id).onclick=()=>fileInput.click()
+        $('#reload').onclick=()=>{if(active)choose(active.entry,active.assets)}
         $('#panel').addEventListener('click',()=>$('#panel').setAttribute('aria-expanded',String(!$('aside').hidden)))
     }
     function displayed(doc){
         release(active);active=request;request=null
         active.doc=doc
         $('#loading').hidden=true
-        document.title=doc.name+' · LayerPeek'
+        document.title=doc.name+' · '+appName
         if(matchMedia('(max-width: 760px)').matches)$('aside').hidden=true
         const refs=doc.images.filter(i=>i.linked)
         const unique=new Set(refs.map(i=>key(i.name)).filter(n=>active.assets.has(n)))
@@ -235,25 +234,26 @@ window.layerHost=(()=>{
         $('#pair').hidden=!refs.length
         $('#pair').textContent='配對連結影像'
     }
-    function send(action,value){
-        switch(action){
-            case 'ready':setup();break
-            case 'open':$('#files').click();break
-            case 'copy':
-                if(navigator.clipboard?.writeText)return navigator.clipboard.writeText(value)
-                {const el=document.createElement('textarea');el.value=value;document.body.append(el);el.select()
-                const ok=document.execCommand('copy');el.remove();if(!ok)throw Error('複製失敗')}
-                break
-            case 'reload':if(active)choose(active.entry,active.assets);break
-            case 'report':
-                if(!active||value.error)break
-                active.images?.terminate();active.images=null
-                {const links=active.doc.images.filter(o=>o.linked).length
-                $('#pair').textContent='連結圖 '+value.links+' / '+links
-                $('#pair').title='重新選取包含圖稿及 Links 的資料夾'
-                if(value.links<links)flash('部分圖片只有檔內預覽或缺少連結。請開啟包含 .ai 和 Links 的資料夾。')}
-                break
-        }
+    function finish(doc){
+        if(!doc||active?.doc!==doc)return
+        active.images?.terminate()
+        active.images=null
+        const links=doc.images.filter(o=>o.linked).length
+        const paired=doc.images.filter(o=>o.high).length
+        $('#pair').textContent='連結圖 '+paired+' / '+links
+        $('#pair').title='重新選取包含圖稿及 Links 的資料夾'
+        if(paired<links)notify('部分圖片只有檔內預覽或缺少連結。請開啟包含 .ai 和 Links 的資料夾。')
     }
-    return {send,displayed}
-})()
+    return {setup,displayed}
+}
+
+export async function copyText(value){
+    if(navigator.clipboard?.writeText)return navigator.clipboard.writeText(value)
+    const el=document.createElement('textarea')
+    el.value=value
+    document.body.append(el)
+    try{
+        el.select()
+        if(!document.execCommand('copy'))throw Error('複製失敗')
+    }finally{el.remove()}
+}

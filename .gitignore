@@ -11,8 +11,8 @@ outputs/
 *.pdf
 Links/
 Fonts/
-*.app/
 *.zip
+*.tar.gz
 .env
 .env.*
 

@@ -1,11 +1,14 @@
 <!DOCTYPE html>
-<html lang="zh-HK"><head>
+<html lang="zh-HK">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' layerpeek:; style-src 'self' layerpeek: 'unsafe-inline'; connect-src 'self' layerpeek:; img-src 'self' layerpeek: blob: data:">
-<title>LayerPeek</title>
+
+<title>Illustrator File Viewer</title>
+<link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
-</head><body>
+</head>
+<body>
 <svg style="display:none" xmlns="http://www.w3.org/2000/svg">
 <symbol id="mark" viewBox="0 0 40 40">
 <path d="m2 26 18-10 18 10-18 10Z" fill="#8273fa"/>
@@ -16,30 +19,46 @@
 </svg>
 <header>
   <button id="panel" title="顯示或隱藏側欄  ⌘\" data-i="panel"></button>
-  <div class="wordmark"><svg><use href="#mark"/></svg>LayerPeek</div>
+  <div class="wordmark"><svg><use href="#mark"/></svg>Illustrator File Viewer</div>
   <span class="sep"></span>
-  <b id="filename">AI 圖稿檢視器</b>
+  <b id="filename"></b>
   <div class="spacer"></div>
-  <button id="reload" title="重新載入  ⌘R" data-i="reload"></button>
+  <button id="back" title="關閉圖稿" data-i="x"></button>
+  <button id="pair" hidden></button>
+  <button id="sample" data-i="layer">試用範例</button>
+  <button id="package" data-i="group">開啟資料夾</button>
+  <button id="reload" title="重新讀取所選檔案" data-i="reload"></button>
   <button id="open" class="primary" data-i="open" title="開啟檔案  ⌘O">開啟檔案</button>
 </header>
+<input id="files" type="file" hidden multiple accept=".ai,.ait,.pdf,.eps">
+<input id="directory" type="file" hidden webkitdirectory multiple>
+<dialog id="catalog"><div class="dhead"><strong>選取要開啟的圖稿</strong><button id="cancelChoice" aria-label="取消" data-i="x"></button></div><div id="choices"></div></dialog>
 <section id="home">
-  <div class="welcome">
-    <svg width="186" height="154" viewBox="0 0 186 154" fill="none" aria-hidden="true">
-    <path d="M13 91 94 50l80 41-80 43Z" stroke="#988eff" stroke-width="2" fill="#5348a9"/>
-    <path d="M13 70 94 29l80 41-80 43Z" stroke="#c3baff" stroke-width="2" fill="#8776fa"/>
-    <path d="M13 49 94 8l80 41-80 43Z" fill="#ded9ff" stroke="#ebe9ff" stroke-width="2"/>
-    <path d="m38 55 20-10c28-14 41 20 75-3l14-9" stroke="#6851d1" stroke-width="3"/>
-    <path d="m36 36 22 9 24 10m35-2 16-11 17-12" stroke="#6755cd" stroke-width="1.3"/>
-    <path d="M54 41h8v8h-8zM129 38h8v8h-8z" stroke="#5a45db" stroke-width="1.7" fill="white"/>
-    <g fill="#644cd4"><circle cx="36" cy="36" r="2.5"/><circle cx="82" cy="55" r="2.5"/><circle cx="117" cy="53" r="2.5"/><circle cx="150" cy="30" r="2.5"/></g>
-    </svg>
-    <h1>拖入 .ai 檔案</h1>
-    <p>查看畫板、展開圖層，搜尋圖稿內的文字。</p>
-    <button class="primary" id="browse" data-i="open">選擇檔案 <kbd>⌘ O</kbd></button>
-    <small data-i="shield">本機唯讀檢視，檔案不會上傳</small>
+  <div class="landing">
+    <div class="scene" aria-hidden="true">
+      <div class="sheet back"></div><div class="sheet mid"></div>
+      <div class="sheet print"><img width="800" height="640" src="scene.svg" alt="">
+        <i></i><i></i><i></i><i></i>
+        <svg class="handles" viewBox="0 0 800 640" fill="none">
+          <path d="M-22 462C140 410 219 596 439 529Q608 480 784 509" stroke="#f8eeff" stroke-width="3"/>
+          <path d="M270 580 611 476" stroke="#e4d8ff" stroke-width="2"/>
+          <path d="M431 521h16v16h-16z" fill="#fff" stroke="#8460ff" stroke-width="3"/>
+          <g stroke="#efeaff" stroke-width="2.5" fill="#946aff"><circle cx="270" cy="580" r="8"/><circle cx="611" cy="476" r="8"/></g>
+          <path d="M449 536l14 68 15-22 19 26 11-8-18-26 26-5Z" fill="#171722" stroke="white" stroke-linejoin="round" stroke-width="4"/>
+        </svg>
+      </div>
+    </div>
+    <div class="welcome">
+      <h1>拖入 <span>.ai</span> 圖稿</h1>
+      <p>逐頁查看畫板、展開圖層，或在圖稿中搜尋文字。</p>
+      <div class="openers"><button class="primary" id="browse" data-i="open">開啟檔案</button>
+  <button id="folder" data-i="group">開啟資料夾</button></div>
+      <p class="tip">有外部圖片？請選取包含 .ai 及 Links 的資料夾。</p>
+    </div>
   </div>
+  <div class="privacy" data-i="shield">檔案只在瀏覽器內處理，不會上傳</div>
 </section>
+
 <main hidden>
   <aside>
     <nav id="tabs">
@@ -70,12 +89,16 @@
       <div id="focusBar" hidden><span id="focusName"></span><button id="unfocus" data-i="x">結束獨立檢視</button></div>
     </div>
     <div id="film"></div>
-    <footer><span id="counter"></span><span class="sep"></span><span id="dimensions"></span><div class="spacer"></div><button id="mode"></button><button id="info" data-i="info" title="檔案資料"></button></footer>
+    <footer>
+      <span id="counter"></span><span class="sep"></span><span id="dimensions"></span>
+      <div class="spacer"></div><button id="mode"></button>
+      <button id="info" data-i="info" title="檔案資料"></button>
+    </footer>
   </article>
 </main>
 <dialog id="about"><div class="dhead"><strong>檔案資料</strong><button id="dismiss" data-i="x"></button></div><div id="data"></div></dialog>
-<div id="loading" hidden><div class="spinner"></div><span>正在讀取圖稿…</span></div>
+<div id="loading" hidden><div class="spinner"></div><span id="progress">正在讀取圖稿…</span><button id="cancel">取消</button></div>
 <div id="message" hidden role="status"></div>
 <div id="drop">放開以檢視圖稿</div>
-<script src="parse.js"></script><script src="ui.js"></script>
+<script type="module" src="ui.js"></script>
 </body></html>

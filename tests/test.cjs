@@ -6,7 +6,10 @@ globalThis.Path2D=class {
   bezierCurveTo(...args){ assert(args.length===6&&args.every(Number.isFinite)) }
   closePath(){}
 }
-const parse=require('../Web/parse.js')
+const vm=require('node:vm')
+// Load the same classic script used by importScripts in the browser worker.
+const source=fs.readFileSync(__dirname+'/../Browser/parse.js','utf8')
+const parse=vm.compileFunction(source+'\nreturn parseArtwork',[],{filename:'parse.js'})()
 const read=file=>parse(Uint8Array.from(fs.readFileSync(file)).buffer)
 const doc=read(__dirname+'/multilayer.ai')
 assert.deepEqual(doc.layers.map(n=>n.name),['底色','Shapes','Orange (front)','Hidden layer'])

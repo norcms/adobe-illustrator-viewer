@@ -1,10 +1,10 @@
-name: layerpeek
+name: illustrator-file-viewer
 services:
   web:
     build: .
-    image: layerpeek-web:local
+    image: illustrator-file-viewer:local
     ports:
-      - "${LAYERPEEK_BIND:-127.0.0.1}:${LAYERPEEK_PORT:-8787}:8080"
+      - "${VIEWER_BIND:-127.0.0.1}:${VIEWER_PORT:-8787}:8080"
     read_only: true
     tmpfs:
       - /tmp:size=32m,noexec,nosuid,nodev

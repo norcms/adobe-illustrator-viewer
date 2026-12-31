@@ -1,6 +1,6 @@
-# LayerPeek Web
+# Illustrator File Viewer
 
-在瀏覽器檢視 Illustrator 畫板、圖層、群組、文字和影像。Docker 只提供靜態檔案，圖稿由瀏覽器內的 Web Worker 解析。無需 Illustrator、Mac App、登入或雲端儲存服務。
+在瀏覽器檢視 Illustrator 畫板、圖層、群組、文字和影像。Docker 只提供靜態檔案，圖稿由瀏覽器內的 Web Worker 解析。無需安裝 Illustrator 或登入雲端服務。
 
 ## Docker Compose
 
@@ -14,29 +14,30 @@ docker compose up -d --build --wait
 
 - 查看狀態可執行 `docker compose ps`。
 - 停止及移除本專案的容器可執行 `docker compose down`。
-- 更改連接埠可執行 `LAYERPEEK_PORT=8899 docker compose up -d`，然後開啟 [http://127.0.0.1:8899](http://127.0.0.1:8899)。
-- 預設只綁定 127.0.0.1。若需在受信任的區域網絡使用，可將 `LAYERPEEK_BIND` 設為主機的區域網絡 IP。服務不含帳戶或 TLS，請勿直接暴露於互聯網。
+- 更改連接埠可執行 `VIEWER_PORT=8899 docker compose up -d`，然後開啟 [http://127.0.0.1:8899](http://127.0.0.1:8899)。
+- 預設只綁定 127.0.0.1。若需在受信任的區域網絡使用，可將 `VIEWER_BIND` 設為主機的區域網絡 IP。服務不含帳戶或 TLS，請勿直接暴露於互聯網。
 
 ## 預建 Linux ARM64 映像
 
-如已取得 `LayerPeek-Web-linux-arm64.tar.gz`，在 Apple Silicon Mac 或其他 Linux ARM64 Docker 主機可省略建置步驟。使用這個方法時不要同時佔用同一連接埠。
+如已取得 `illustrator-file-viewer-linux-arm64.tar.gz`，在 Apple Silicon Mac 或其他 Linux ARM64 Docker 主機可省略建置步驟。使用這個方法時不要同時佔用同一連接埠。
 
 ```sh
-docker load -i LayerPeek-Web-linux-arm64.tar.gz
-docker run -d --name layerpeek --restart unless-stopped --read-only --tmpfs /tmp:size=32m,noexec,nosuid,nodev --cap-drop ALL --security-opt no-new-privileges:true -p 127.0.0.1:8787:8080 layerpeek-web:local
+docker load -i illustrator-file-viewer-linux-arm64.tar.gz
+docker run -d --name illustrator-file-viewer --restart unless-stopped --read-only --tmpfs /tmp:size=32m,noexec,nosuid,nodev --cap-drop ALL --security-opt no-new-privileges:true -p 127.0.0.1:8787:8080 illustrator-file-viewer:local
 ```
 
 若使用 Compose 目錄，也可在 `docker load` 後執行 `docker compose up -d --no-build --wait`。一般 Intel 或 AMD 電腦請用上面的 Docker Compose 建置方法。
 
-## 開檔
+## 靜態網站
 
-1. 點「試用範例」即可用內置的八層海景插畫試用圖層切換。
-2. 單一圖稿可以直接拖入，或按「開啟檔案」。支援 .ai、.ait、PDF 及部分舊式 PostScript 圖稿。
-3. 若圖稿有連結圖片，按「開啟資料夾」選取包含 .ai 與 Links 子目錄的上層資料夾。亦可把圖稿和圖片一併拖入。當有多個圖稿時，從清單選擇想看的檔案。右上角會顯示已配對的連結影像數量。
-4. 用下方縮圖切換畫板。點眼睛顯示或隱藏項目。按住 Option 或 Alt 點眼睛可獨立檢視。按 Esc 離開。拖曳畫布平移，滾輪縮放，雙擊回到適合視窗的大小。小螢幕可用左上角的按鈕展開圖層。
-5. 選擇「文字」搜尋及複製可讀取的原生文字。已轉為輪廓的文字會視作路徑。只有 PDF 畫面或縮圖的檔案未必能列出原生圖層。
+可從專案根目錄執行下列建置指令，並將 `Browser/dist` 設為發佈目錄。使用 Cloudflare Pages 時也可把根目錄設為 `Browser`，建置指令設為 `npm ci --omit=optional --ignore-scripts && npm run build`，輸出目錄設為 `dist`，Node.js 版本選 24。無需部署後端或掛載素材資料夾。
 
-瀏覽器可能將選擇本機資料夾描述為「上傳」。網頁只會讀取選定的圖稿及配對圖片，沒有上傳 API。Nginx 只接受 GET 及 HEAD，未掛載本機檔案，也不會將圖稿寫到容器。關閉圖稿或重新整理網頁即清除這次的檔案選擇。
+```sh
+npm ci --prefix Browser --omit=optional --ignore-scripts
+npm run build --prefix Browser
+```
+
+請以 HTTP 或 HTTPS 提供檔案，直接從 file:// 開啟會限制 Web Worker 和模組載入。建置輸出包含本機解碼器、範例及第三方授權。使用其他主機時，請確保 .mjs 和 .wasm 檔案的 MIME 類型分別為 text/javascript 和 application/wasm。
 
 ## 相容性
 
@@ -44,15 +45,15 @@ docker run -d --name layerpeek --restart unless-stopped --read-only --tmpfs /tmp
 
 主檔上限 512 MiB，原生資料解壓上限 384 MiB。實際可用大小視瀏覽器記憶體而定。大圖稿及大量連結圖片會分階段載入。連結圖按放置大小縮小，並限制總解碼像素。
 
-## 開發
+## 開發及測試
 
-建置及測試需要 Node.js 24。使用 Docker Compose 時已自動完成以下步驟。
+所有網頁程式碼都在 `Browser/`。入口頁為 `index.html`，`ui.js` 處理預覽及圖層操作，`browser.js` 管理本機檔案和載入狀態。`read-worker.js`、`parse.js`、`image-worker.js` 和 `print-color.js` 負責解碼及色彩轉換。
+
+建置後從專案根目錄執行測試。
 
 ```sh
-cd Browser
-npm ci --omit=optional --ignore-scripts
-node build.mjs
-node test.mjs
+npm test --prefix Browser
+node tests/test.cjs
 ```
 
-由 HTTP 伺服器提供 `Browser/dist`，不要直接以 file:// 開啟。Web 與 Mac 共用 `Web/parse.js` 和 `Web/ui.js`。網頁版使用 pdf-lib、PDF.js、fzstd、fflate，以及隨 PDF.js 發佈的 qcms、字體、字元映射與色彩設定檔。建置輸出在 `lib/` 內保留第三方授權。
+Docker 建置時會自動執行瀏覽器 Worker 測試。網頁使用 pdf-lib、PDF.js、fzstd、fflate，以及隨 PDF.js 發佈的 qcms、字體、字元映射與色彩設定檔。建置輸出在 `lib/` 內保留第三方授權。
