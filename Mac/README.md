@@ -34,3 +34,7 @@ IFV_TEST=sample ./work/mac/ViewerTest.app/Contents/MacOS/IllustratorFileViewer "
 主檔案上限 1 GiB，解壓後的私有資料上限 384 MiB。支援部分以 PDF 封裝的 AI 私有資料、舊式 AI、PDF 及部分連結 EPS 的內嵌圖片。未執行圖稿中的 PostScript。連結圖片只會在圖稿相鄰的 Links 資料夾中按名稱配對，並按預覽尺寸縮小。檔案中的展開外觀、陰影與實際可編輯物件並非一一對應。畫面適合檢視，不能替代印刷校樣。
 
 色彩預覽在建置時用 ColorSync 將通用 CGATS 001 CMYK 設定檔取樣為查表資料。設定檔來自 pdfjs-dist 的 CGATS001Compat-v2-micro.icc，授權見 vendor/LICENSE-ICC.txt。Zstandard 1.5.7 授權見 vendor/LICENSE-zstd.txt。應用程式不包含或載入 Adobe Illustrator 的任何程式模組。
+
+## 顏色及混合模式
+
+Viewer 會按圖稿的透明度指令混合底色與漸層，並將帶有透明度、隔離或挖空設定的群組先繪到獨立畫布。柔光預覽會檢查系統畫布的混色曲線，必要時對小範圍向量填色採用標準柔光運算。K 版疊印採螢幕近似，複雜的混合效果和印刷分色仍可能與原稿有差異。

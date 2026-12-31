@@ -112,3 +112,30 @@ const rgbTest=parse(new TextEncoder().encode(modelTest.replace('ColorModel: 2','
 assert.equal(rgbTest.colorMode,'RGB')
 assert.equal(rgbTest.layers[0].children[0].fill,'#ffffff')
 console.log('OK  optional guides, unpainted paths, post-placement opacity and document color model')
+
+// Exercise the format's transparency state without any project artwork.
+const tile=['4 As','0 0 m','20 0 L','20 20 L','0 20 L','f']
+const testStyle=[
+  '%!PS-Adobe-3.0','%%BoundingBox: 0 0 20 20','%AI9_ColorModel: 1',
+  '%AI5_BeginLayer','1 1 1 1 0 0 1 2 130 120 230 0 50 0 Lb','(Blends) Ln',
+  'u','1 1 0 0 0 Xy',...tile,'U','9 () XW','0 Ae','(Adobe Path Blends) 1 0 9 XP',
+  '1 0.7 0 1 0 Xy','0 0 Xd','6 () XW',
+  'u','0 1 0 0 0 Xy',...tile,'3 1 0 0 0 Xy',...tile,
+  'u','0 0.25 0 0 0 Xy',...tile,'0 1 0 0 0 Xy',...tile,'U',
+  '9 () XW','0 Ae','(Adobe Path Blends) 1 0 6 XP','1 0.35 0 1 0 Xy','0 0 Xd','6 () XW',
+  '8 As','4 1 0 0 0 Xy',...tile,...tile,'2 1 0 0 0 Xy',...tile,
+  'U','4 As','0 0.85 0 0 0 Xy',...tile,'0 1 0 0 0 Xy',...tile,'LB','%AI5_EndLayer--','%%EOF'
+].join('\n')
+const [shadow,marker,other,plain]=parse(new TextEncoder().encode(testStyle).buffer).layers[0].children
+assert.equal(shadow.blend,'multiply')
+assert.equal(shadow.alpha,.7)
+assert.equal(shadow.children[0].alpha,1)
+assert.equal(marker.alpha,undefined)
+assert.deepEqual(marker.children.map(c=>c.blend),[undefined,'overlay','multiply','soft-light','soft-light','screen'])
+const shading=marker.children[2]
+assert.equal(shading.knockout,true)
+assert.equal(shading.alpha,.35)
+assert.deepEqual(shading.children.map(o=>o.alpha),[.25,1])
+assert.equal(other.alpha,.85)
+assert.equal(plain.blend,undefined)
+console.log('OK  post-group transparency, knockout, blend inheritance and reset')

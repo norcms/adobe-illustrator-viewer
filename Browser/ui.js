@@ -82,14 +82,107 @@ function start(){
         c.putImageData(im,0,0)
         return o.bitmap=plane
     }
-    function renderNative(c,board){
-        function paint(o){
+    // Soft light as specified by W3C Compositing and Blending, in sRGB.
+    // Some canvas implementations use a different curve above mid-gray.
+    function softLight(b,s){
+        if(s<=.5)return b-(1-2*s)*b*(1-b)
+        const d=b<=.25?((16*b-12)*b+4)*b:Math.sqrt(b)
+        return b+(2*s-1)*(d-b)
+    }
+    let nativeSoftLight
+    function hasStandardSoftLight(){
+        if(nativeSoftLight!==undefined)return nativeSoftLight
+        const surface=make('canvas')
+        surface.width=surface.height=1
+        const c=surface.getContext('2d')
+        c.fillStyle='#808080';c.fillRect(0,0,1,1)
+        c.globalCompositeOperation='soft-light'
+        c.fillStyle='#fff';c.fillRect(0,0,1,1)
+        nativeSoftLight=Math.abs(c.getImageData(0,0,1,1).data[0]-255*softLight(128/255,1))<2
+        return nativeSoftLight
+    }
+    function renderNative(ctx,board){
+        function region(c,o){
+            const t=c.getTransform(),[x0,y0,x1,y1]=o.box
+            const corners=[[x0,y0],[x1,y0],[x0,y1],[x1,y1]]
+            const xs=corners.map(([x,y])=>t.a*x+t.c*y+t.e)
+            const ys=corners.map(([x,y])=>t.b*x+t.d*y+t.f)
+            const pad=2+Math.ceil((o.strokeExtent||0)*Math.max(Math.hypot(t.a,t.b),Math.hypot(t.c,t.d)))
+            const x=Math.max(0,Math.floor(Math.min(...xs))-pad)
+            const y=Math.max(0,Math.floor(Math.min(...ys))-pad)
+            const w=Math.min(c.canvas.width,Math.ceil(Math.max(...xs))+pad)-x
+            const h=Math.min(c.canvas.height,Math.ceil(Math.max(...ys))+pad)-y
+            return {x,y,w,h,t}
+        }
+        function softFill(c,o){
+            const {x,y,w,h,t}=region(c,o)
+            if(!(w>0&&h>0))return true
+            if(w*h>1024*1024)return false
+            const surface=make('canvas')
+            surface.width=w;surface.height=h
+            const src=surface.getContext('2d',{willReadFrequently:true})
+            if(!src)return false
+            src.setTransform(t.a,t.b,t.c,t.d,t.e-x,t.f-y)
+            src.fillStyle=c.fillStyle
+            src.fill(o.path,o.fillRule)
+            const pixels=src.getImageData(0,0,w,h),data=pixels.data
+            const back=c.getImageData(x,y,w,h).data
+            for(let j=0;j<data.length;j+=4){
+                if(!data[j+3])continue
+                const a=back[j+3]/255
+                for(let k=j;k<j+3;k++){
+                    const s=data[k]/255
+                    data[k]=255*((1-a)*s+a*softLight(back[k]/255,s))
+                }
+            }
+            src.putImageData(pixels,0,0)
+            c.save()
+            c.setTransform(1,0,0,1,0,0)
+            c.globalCompositeOperation='source-over'
+            c.drawImage(surface,x,y)
+            c.restore()
+            surface.width=surface.height=0
+            return true
+        }
+        // A group blends against the backdrop once. Drawing all its children
+        // at the group opacity would darken every overlapping transition.
+        function compositeGroup(c,o){
+            const {x,y,w,h,t}=region(c,o)
+            if(!(w>0&&h>0))return
+            // A stepped vector blend can have several subpaths per output
+            // pixel. Sample the knockout mask before filtering the group.
+            const scale=o.knockout&&o.children.length>1&&w*h<16384?4:1
+            const buffer=make('canvas')
+            buffer.width=w*scale;buffer.height=h*scale
+            const layer=buffer.getContext('2d')
+            if(!layer)return
+            layer.scale(scale,scale)
+            layer.transform(t.a,t.b,t.c,t.d,t.e-x,t.f-y)
+            for(const child of o.children)paint(layer,child,o.knockout)
+            c.setTransform(1,0,0,1,0,0)
+            if(scale>1)c.imageSmoothingQuality='high'
+            c.drawImage(buffer,x,y,w,h)
+            buffer.width=buffer.height=0
+        }
+        function paint(c,o,knockout=false){
             if(!o.visible||!within(o,board))return
             if(solo&&!ancestor(o,solo)&&!ancestor(solo,o))return
             c.save()
+            if(knockout&&o.path&&o.fill){
+                // Knock out the previous silhouette before applying the next
+                // step's opacity. This runs only inside the group's own buffer.
+                c.save()
+                c.globalCompositeOperation='destination-out'
+                c.fillStyle='#000'
+                c.fill(o.path,o.fillRule)
+                c.restore()
+            }
             if(o.alpha!=null)c.globalAlpha*=o.alpha
+            if(o.blend)c.globalCompositeOperation=o.blend
             if(o.clip)c.clip(o.clip)
-            if(o.path){
+            if(o.type==='group'&&(o.blend||o.isolated||o.knockout||o.alpha<1)){
+                compositeGroup(c,o)
+            }else if(o.path){
                 if(o.fill){
                     c.fillStyle=o.fill
                     if(o.grad){
@@ -97,7 +190,8 @@ function start(){
                         for(const [pos,color] of o.grad.stops)g.addColorStop(pos,color)
                         c.fillStyle=g
                     }
-                    c.fill(o.path,o.fillRule)
+                    if(o.blend!=='soft-light'||hasStandardSoftLight()||!softFill(c,o))
+                        c.fill(o.path,o.fillRule)
                 }
                 if(o.stroke&&o.width>0){
                     c.strokeStyle=o.stroke;c.lineWidth=o.width;c.lineJoin=['miter','round','bevel'][o.join]||'miter'
@@ -115,11 +209,10 @@ function start(){
                     if(g.stroke){c.strokeStyle=g.stroke;c.lineWidth=g.weight;c.lineJoin='round';c.strokeText(g.ch,0,0)}
                     c.fillText(g.ch,0,0);c.restore()
                 }
-            }
-            for(const child of o.children)paint(child)
+            }else for(const child of o.children)paint(c,child)
             c.restore()
         }
-        doc.root.children.forEach(paint)
+        for(const o of doc.root.children)paint(ctx,o)
     }
     function render(c,b,x,y,scale,small=false){
         const w=b.w*scale,h=b.h*scale

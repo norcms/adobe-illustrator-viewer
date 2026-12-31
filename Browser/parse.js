@@ -231,6 +231,7 @@ function parseArtwork(input, Path=Path2D, {includeGuides=false,printColor=null}=
         const obj=append(record('image',name||'連結影像'))
         obj.linked=kind==='Place'
         obj.alpha=obj.linked?1:alpha
+        if(!obj.linked&&blend)obj.blend=blend
         images.push(obj)
         obj.matrix=[a*(x2-x1),b*(x2-x1),c*(y2-y1),d*(y2-y1),u+a*x1+c*y1,v+b*x1+d*y1]
         for(const x of [x1,x2])for(const y of [y1,y2])point(obj,u+a*x+c*y,v+b*x+d*y)
@@ -240,7 +241,13 @@ function parseArtwork(input, Path=Path2D, {includeGuides=false,printColor=null}=
         return obj
     }
     let attrs=[],free=0,compound=false,lastOp,clip=false,stroke='#000000',fill='#000000',alpha=1,width=1,join=0,cap=0,dash=[],grad=null,gradName,fillRule='nonzero'
-    let shape=null,justPlaced=null,overprintFill=false
+    let shape=null,justPlaced=null,overprintFill=false,blackPlate=false
+    // Xy defines a persistent paint style, or the appearance of a just-finished
+    // group / placed object. Unsupported blend codes fall back to normal.
+    const blendNames=[null,'multiply','screen','overlay','soft-light','hard-light',
+        'color-dodge','color-burn','darken','lighten','difference','exclusion',
+        'hue','saturation','color','luminosity']
+    let blend=null,closedGroup=null,pendingAppearance=false
     function paint(op){
         if(!shape)return
         const mask=clip
@@ -257,9 +264,13 @@ function parseArtwork(input, Path=Path2D, {includeGuides=false,printColor=null}=
         if(/[sbf]/i.test(op)){
             const obj=append(record('path',shape.complex?'複合路徑':'路徑'))
             Object.assign(obj,shape,{alpha,fill:/[bf]/i.test(op)?fill:null,stroke:/[sb]/i.test(op)?stroke:null,width,cap,join,dash,grad,fillRule})
+            if(blend)obj.blend=blend
             // Zero-ink CMYK fills with overprint may sit above a shadow.
             // A white canvas fill here would cover the underlying appearance.
-            if(printColor&&overprintFill&&obj.fill==='#ffffff'&&!grad)obj.fill=null
+            if((printColor||colorMode==='CMYK')&&overprintFill&&obj.fill&&!grad&&!blend){
+                if(obj.fill==='#ffffff')obj.fill=null
+                else if(blackPlate)obj.blend='multiply'
+            }
             // Illustrator emits the clipping path last. Its fill is a backdrop
             // to the clipped art, not an opaque cover over the entire group.
             if(mask&&obj.fill){
@@ -284,6 +295,16 @@ function parseArtwork(input, Path=Path2D, {includeGuides=false,printColor=null}=
         const tokens=ln.split(/\s+/), op=tokens.at(-1)
         const placed=justPlaced
         justPlaced=null
+        // A path-blend plug-in may leave XW, Ae and XP records between the
+        // closing U and its transparency operator. A new path ends that scope.
+        const completed=closedGroup
+        if(closedGroup&&op!=='XW'&&op!=='Ae'&&op!=='XP')closedGroup=null
+        // Xd after an object's appearance closes the style. Don't apply its
+        // opacity again to the following sibling's first fill.
+        if(pendingAppearance){
+            if(op==='Xd'){alpha=1;blend=null}
+            if(op!=='w'&&op!=='d'&&op!=='XR')pendingAppearance=false
+        }
         if(op==='Lb'){
             attrs=tokens.slice(0,-1).map(Number)
             const lyr=record('layer','圖層 '+(layers.length+1))
@@ -303,7 +324,7 @@ function parseArtwork(input, Path=Path2D, {includeGuides=false,printColor=null}=
         else if(op==='q'||op==='u'){
             enter(record('group',op==='q'?'剪裁群組':'群組'))
         }else if(op==='Q'||op==='U'){
-            if(parent.type==='group')leave()
+            if(parent.type==='group'){closedGroup=parent;leave()}
         }else if(op==='XW'&&lastObject&&tokens[0]==='3'){
             const m=/\((.+)\)/.exec(ln)
             if(m&&!m[1].startsWith('Anon '))lastObject.name=label(m[1])
@@ -315,15 +336,28 @@ function parseArtwork(input, Path=Path2D, {includeGuides=false,printColor=null}=
             else if(vals.length>=7&&vals.slice(4,7).every(Number.isFinite))col=rgb(vals.slice(4,7))
             else if(vals.slice(0,4).every(Number.isFinite)&&vals.length>=4)col=processColor(vals,Number(spot?.[1]||0))
             else continue
-            if(op===op.toUpperCase())stroke=col;else fill=col
+            if(op===op.toUpperCase())stroke=col
+            else{
+                fill=col
+                blackPlate=vals.length>=4&&vals[0]===0&&vals[1]===0&&vals[2]===0&&vals[3]>0
+            }
         }else if(op==='O')overprintFill=+tokens[0]===1
         else if(op==='XR')fillRule=+tokens[0]?'evenodd':'nonzero'
         else if(op==='Xy'){
-            alpha=+tokens[1]
-            if(placed)placed.alpha=alpha
-            if(lastObject?.type==='group'&&alpha!==1&&lastObject===parent.children.at(-1)&&lastObject.children.length>1){
-                lastObject.alpha=alpha
+            const mode=blendNames[+tokens[0]]||null
+            const opacity=Number.isFinite(+tokens[1])?Math.max(0,Math.min(1,+tokens[1])):1
+            const target=placed||completed
+            if(target){
+                pendingAppearance=true
+                target.alpha=opacity
+                target.blend=mode
+                if(completed){
+                    target.knockout=+tokens[3]===1
+                    target.isolated=+tokens[4]===1
+                }
             }
+            alpha=opacity
+            blend=mode
         }else if(['d','j','w','M','J'].includes(op)){
             for(const m of ln.matchAll(/([\d.]+) ([jwJ])/g)){
                 if(m[2]==='w')width=+m[1]
@@ -372,6 +406,8 @@ function parseArtwork(input, Path=Path2D, {includeGuides=false,printColor=null}=
     function settle(obj){
         obj.children=obj.children.filter(c=>settle(c))
         obj.children.forEach(child=>{
+            const extent=child.stroke?child.width:child.strokeExtent
+            if(extent>(obj.strokeExtent||0))obj.strokeExtent=extent
             if(child.box){
                 point(obj,child.box[0],child.box[1]);point(obj,child.box[2],child.box[3])
             }

@@ -61,3 +61,26 @@ assert.deepEqual(fallback.meta.pages,[[800,640]])
 assert.equal(fallback.meta.native,false)
 assert((await inspect('not a document')).error)
 console.log('OK  browser worker, transferable paths, PDF fallback, split Zstandard/zlib streams and invalid input')
+
+// A grayscale shading pass must not replace the underlying color when sent
+// from the worker to the renderer. Verify plain-geometry and PDF containers.
+const pathLines=['4 As','0 0 m','30 0 L','30 30 L','0 30 L','f']
+const blendSample=Buffer.from([
+    '%!PS-Adobe-3.0','%%BoundingBox: 0 0 30 30','%AI5_BeginLayer',
+    '1 1 1 1 0 0 1 2 130 120 230 0 50 0 Lb','(Appearance) Ln',
+    '0 0 0 0 0.75 0.4 0.16 Xa',...pathLines,
+    'u','0 0.35 0 0 0 Xy','0.4 g',...pathLines,'0.6 g',...pathLines,'U',
+    '1 0.45 0 1 0 Xy','0 0 Xd','6 () XW','4 As','4 1 0 0 0 Xy',
+    ...pathLines,...pathLines,'LB','%AI5_EndLayer--','%%EOF'
+].join('\n'))
+for(const payload of [blendSample,await pdf(Buffer.concat([Buffer.from('%AI24_ZStandard_Data'),zstdCompressSync(blendSample)]))]){
+    const {meta}=await inspect(payload)
+    const [base,shading,lgt1,lgt2]=meta.parsed.layers[0].children
+    assert.equal(base.fill,'#bf6629')
+    assert.equal(shading.blend,'multiply')
+    assert.equal(shading.alpha,.45)
+    assert.equal(shading.knockout,true)
+    assert.equal(lgt1.blend,'soft-light')
+    assert.equal(lgt2.blend,'soft-light')
+}
+console.log('OK  transfer of isolated shading and repeated blend modes')
