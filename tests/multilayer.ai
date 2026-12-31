@@ -1,0 +1,50 @@
+%!PS-Adobe-3.0
+%%Title: Layer test
+%%BoundingBox: 0 0 480 300
+%%EndSetup
+%AI5_BeginLayer
+1 1 0 1 0 0 1 0 106 132 245 0 50 0 Lb
+(底色) Ln
+0.1 0.2 0.2 0 0.15 0.18 0.32 Xa
+0 0 m
+480 0 L
+480 300 L
+0 300 L
+f
+LB
+%AI5_EndLayer--
+%AI5_BeginLayer
+1 1 1 1 0 0 1 0 145 255 206 0 50 0 Lb
+(Shapes) Ln
+%AI5_BeginLayer
+1 1 1 1 0 0 1 0 255 173 96 0 50 0 Lb
+(Orange \(front\)) Ln
+u
+0 0 0 0 1 0.55 0.3 Xa
+80 92 m
+400 92 L
+400 208 L
+80 208 L
+f
+0 0 0 0 1 0.95 0.7 Xa
+180 50 m
+300 50 L
+300 250 L
+180 250 L
+f
+U
+LB
+%AI5_EndLayer--
+LB
+%AI5_EndLayer--
+%AI5_BeginLayer
+0 1 1 1 0 0 1 0 253 157 216 0 50 0 Lb
+(Hidden layer) Ln
+0 0 0 0 1 0.25 0.7 Xa
+240 250 m
+370 35 L
+110 35 L
+f
+LB
+%AI5_EndLayer--
+%%EOF

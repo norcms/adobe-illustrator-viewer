@@ -1,0 +1,17 @@
+work/
+outputs/
+.DS_Store
+
+# Local designs and extracted assets. The sole checked-in .ai is synthetic.
+*.ai
+!tests/multilayer.ai
+*.ait
+*.psd
+*.eps
+*.pdf
+Links/
+Fonts/
+*.app/
+*.zip
+.env
+.env.*

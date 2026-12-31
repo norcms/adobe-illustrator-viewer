@@ -1,0 +1,87 @@
+// Node.js 24. The parser only uses the path sink, so these tests need no GUI.
+const fs=require('node:fs'),assert=require('node:assert/strict')
+globalThis.Path2D=class {
+  moveTo(x,y){ assert(Number.isFinite(x+y)) }
+  lineTo(x,y){ assert(Number.isFinite(x+y)) }
+  bezierCurveTo(...args){ assert(args.length===6&&args.every(Number.isFinite)) }
+  closePath(){}
+}
+const parse=require('../Web/parse.js')
+const read=file=>parse(Uint8Array.from(fs.readFileSync(file)).buffer)
+const doc=read(__dirname+'/multilayer.ai')
+assert.deepEqual(doc.layers.map(n=>n.name),['底色','Shapes','Orange (front)','Hidden layer'])
+assert.equal(doc.layers[3].visible,false)
+assert.equal(doc.layers[0].locked,true)
+assert.equal(doc.layers[2].parent,doc.layers[1])
+assert.equal(doc.layers[2].children[0].children.length,2)
+assert.equal(doc.boards.length,1)
+assert.equal(doc.boards[0].w,480)
+assert.equal(doc.boards[0].h,300)
+assert.equal(doc.layers[0].children[0].fill,'#262e52')
+assert.equal(parse(new ArrayBuffer(0)).nodes.length,0)
+console.log('OK  layer hierarchy, Unicode and escaped names, clipping bounds, color, lock and visibility flags')
+if (process.argv[2]) {
+  const data=read(process.argv[2])
+  assert.equal(data.boards.length,9)
+  assert.equal(data.stories.length,247)
+  assert.equal(data.stories.filter(t=>t.placed).length,247)
+  assert.equal(data.images.length,13)
+  assert.equal(data.images.filter(o=>o.linked).length,6)
+  assert.equal(data.layers.length,1)
+  assert.equal(data.layers[0].name,'Layer 1')
+  assert(data.stories.some(t=>/\p{Script=Han}/u.test(t.text)))
+  assert(data.stories.some(t=>/[A-Z]{2,} [A-Z]{2,}/.test(t.text)))
+  assert.equal(data.stories.filter(t=>!t.glyphs.length).length,0)
+  assert.equal(data.images.filter(o=>o.pixel?.mode==='rgbA').length,7)
+  console.log('OK  native artboards, text, layer, links, masks and glyphs')
+}
+
+// Synthetic artwork, with reversed key order and a selected spread. Guide
+// geometry must never leak into the following filled path or clip.
+const fixture=[
+ '%!PS-Adobe-3.0','%%BoundingBox: -10 -10 610 310',
+ '%_/Dictionary :','%_0 300 /RealPointRelToROrigin','%_ (PositionPoint1) ,',
+ '%_(Panel) /UnicodeString (Name) ,','%_200 0 /RealPointRelToROrigin','%_ (PositionPoint2) ,','%_; ,',
+ '%_/Dictionary :','%_1 /Bool (IsArtboardSelected) ,','%_600 0 /RealPointRelToROrigin',
+ '%_ (PositionPoint2) ,','%_0 300 /RealPointRelToROrigin','%_ (PositionPoint1) ,',
+ '%_(Spread) /UnicodeString (Name) ,','%_; ,',
+ '%%EndSetup','%AI5_BeginLayer','1 1 1 1 0 0 1 2 120 120 120 0 50 0 Lb','(Art) Ln',
+ '0 0 m','600 0 L','600 300 L','0 300 L','0 0 L','(s) *',
+ '-8000 120 m','8000 120 L','(N) *','0 0.5 1 0 (Orange) 0 0 Xk',
+ '24 26 m','70 26 L','70 93 L','f',
+ 'q','%AI5_BeginPlace','%%FileType: 0','[1 0 0 1 5 6] 0 0 100 70 4 4 0','(/links/picture.eps)','%AI5_EndPlace',
+ '0 0 1 0 k','10 10 m','50 10 L','50 50 L','h','W','f','Q',
+ '1 0.5 0 0 1 Xy','%AI5_BeginRaster','() 1 XG','/DeviceCMYK XN','[ 1 0 0 1 40 30 ] 2 1 0 Xh',
+ '%%BeginData: 11','XI\n'+String.fromCharCode(0,0,0,0, 0,0,0,255, 42,128)+'%%EndData','%AI5_EndRaster',
+ 'LB','%AI5_EndLayer--','%%EOF'
+].join('\r')
+const art=parse(Uint8Array.from(Buffer.from(fixture,'latin1')).buffer)
+assert.deepEqual(art.boards.map(b=>[b.name,b.w,b.selected]),[['Panel',200,false],['Spread',600,true]])
+const [first,group,raster]=art.layers[0].children
+assert.deepEqual(first.box,[24,26,70,93])
+assert.equal(first.fill,'#ff8000')
+assert.deepEqual(group.box,[10,10,50,50])
+assert.deepEqual(group.children.map(o=>o.type),['path','image'])
+assert.deepEqual(group.children[1].matrix.map(x=>x||0),[100,0,0,-70,5,76])
+assert.equal(raster.pixel.mode,'cmykA')
+assert.equal(raster.alpha,.5)
+assert.deepEqual(raster.box,[40,29,42,30])
+assert.deepEqual([...raster.pixel.pixels.slice(-2)],[42,128])
+console.log('OK  unordered artboard fields, non-printing guides, CMYK masks, clip fills and EPS orientation')
+
+if(process.argv[3]){
+  const large=read(process.argv[3])
+  assert.equal(large.boards.length,12)
+  assert.equal(large.boards.filter(b=>b.selected)[0].name,'Artboard 18')
+  assert.equal(large.layers.length,9)
+  assert.equal(large.stories.length,0)
+  assert.deepEqual(large.warnings,[])
+  assert.equal(large.images.filter(o=>o.linked).length,39)
+  assert.equal(large.images.filter(o=>o.pixel?.mode==='cmykA').length,98)
+  assert.equal(large.images.filter(o=>o.name.toLowerCase().endsWith('.eps')).length,5)
+  assert(large.nodes.every(n=>![n.fill,n.stroke].some(c=>c&&c.includes('NaN'))))
+  for(const board of large.boards){
+    assert(large.nodes.some(n=>n.type==='path'&&n.box&&n.box[0]>board.x&&n.box[2]<board.x+board.w&&n.box[1]>board.y-board.h&&n.box[3]<board.y))
+  }
+  console.log('OK  12 boards, 9 layers, 39 placements, 98 alpha rasters and outlined artwork')
+}
