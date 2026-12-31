@@ -80,6 +80,9 @@ article{flex:1;min-width:0;flex-direction:column;align-items:stretch}
 #percent{min-width:56px;font-variant-numeric:tabular-nums}
 #stage{flex:1;position:relative;overflow:hidden;background-color:#1c1d22;background-image:radial-gradient(#35363e 0.85px,transparent 0.85px);background-size:18px 18px}
 #paper{position:absolute;width:100%;height:100%;touch-action:none;display:block;cursor:crosshair}
+.page-tile{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.page-sheet{position:absolute;box-shadow:0 5px 16px #0007;background:white;pointer-events:none}
+.page-sheet.isolated{background:repeating-conic-gradient(#616572 0% 25%,#535762 0% 50%) 0 / 24px 24px}
 #focusBar{display:flex;align-items:center;position:absolute;top:12px;left:50%;transform:translateX(-50%);box-shadow:0 3px 18px #0004;background:#423964;border:1px solid #7b71b2;border-radius:8px;padding:3px 8px 3px 13px;font-size:12px;gap:12px;max-width:90%}
 #focusBar span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:230px}
 #focusBar button{color:#e4deff;font-size:12px}
@@ -96,6 +99,10 @@ footer{gap:6px;padding:0 13px;height:33px;font-size:11.5px;color:#b4b6c2;border-
 footer button{height:24px;font-size:11.5px;color:#c8cad4;padding:0 5px}
 footer .sep{height:10px}
 footer #mode{color:#cec7ff}
+#engine{color:#bdc0cd}
+#engine[data-ready="false"]::before{content:"";width:8px;height:8px;border:1px solid #bcb1ff55;border-top-color:#bcb1ff;border-radius:50%;animation:spin .8s linear infinite}
+#changeEngine{margin-top:14px;background:#413d58;color:#e0dbff;padding:0 11px;font-size:12px}
+#changeEngine:hover{background:#524c72}
 #mode:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--lilac)}
 #info svg{width:15px}
 dialog{padding:21px;background:#2a2b33;border:1px solid #52545e;color:var(--fg);border-radius:13px;width:440px;box-shadow:0 20px 60px #0007}
@@ -199,5 +206,6 @@ h1{font-size:clamp(37px,4vw,59px);line-height:1.18;letter-spacing:-.04em;font-we
  #loading{flex-wrap:wrap;align-content:center}
 }
 @media(max-width:350px){#sample svg{display:none}}
-@media(max-width:390px){#dimensions{display:none}.welcome p{font-size:13px}.tools .icon{width:15px}.tools button{min-width:24px}}
+@media(max-width:500px){#dimensions{display:none}footer{gap:1px}footer button{padding:0 3px}}
+@media(max-width:390px){#engine{font-size:10px}.welcome p{font-size:13px}.tools .icon{width:15px}.tools button{min-width:24px}}
 @media(max-height:520px) and (min-width:761px){.landing{padding:45px 0;gap:7vw}.scene{width:32%}.welcome{margin:0}.privacy{padding-bottom:12px}}

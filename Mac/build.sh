@@ -1,6 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Build the native Swift + Rust app by default. The original WebKit harness
+# remains available for local comparisons on this branch.
+if [[ "${1:-}" != "--legacy" ]]; then exec ./Native/build.sh "$@"; fi
+shift
 export MACOSX_DEPLOYMENT_TARGET=13.0
 export CLANG_MODULE_CACHE_PATH="$PWD/work/mac/modules"
 APP="outputs/Illustrator File Viewer.app"

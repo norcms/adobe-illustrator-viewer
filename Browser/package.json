@@ -1,9 +1,10 @@
 {
   "name": "illustrator-file-viewer",
-  "version": "1.2.2",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "scripts": {
+    "wasm": "cargo build --locked --manifest-path ../Engine/Cargo.toml --release --target wasm32-unknown-unknown",
     "build": "node build.mjs",
     "test": "node test.mjs"
   },

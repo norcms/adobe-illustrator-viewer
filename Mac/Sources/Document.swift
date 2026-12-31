@@ -18,6 +18,10 @@ private func stream(_ obj: CGPDFDictionaryRef, _ key: String) -> Data? {
     return CGPDFStreamCopyData(value,&format) as Data?
 }
 private func unpack(_ data: Data) -> Data? {
+    #if RUST_CORE
+    // The v2 engine owns bounded Zstandard and zlib decompression.
+    return data
+    #else
     if data.starts(with: "%!PS".utf8) || data.starts(with: "%%".utf8) || data.starts(with:"%AI5_".utf8) { return data }
     let prefix = Data(data.prefix(120))
     let magic = Data([0x28,0xb5,0x2f,0xfd])
@@ -35,6 +39,7 @@ private func unpack(_ data: Data) -> Data? {
         guard let ptr, count>0 else { return nil }
         return Data(bytesNoCopy:ptr,count:count,deallocator:.free)
     }
+    #endif
 }
 private func encode(_ image:CGImage, asJPG:Bool=false) -> Data? {
     let buf=NSMutableData()
@@ -173,11 +178,16 @@ final class Artwork {
         return file
     }
     func link(_ name:String,pixels:Int) -> Data? {
+        guard let img=linkImage(name,pixels:pixels) else{return nil}
+        let opaque=[CGImageAlphaInfo.none,.noneSkipFirst,.noneSkipLast].contains(img.alphaInfo)
+        return encode(img,asJPG:opaque)
+    }
+    func linkImage(_ name:String,pixels:Int) -> CGImage? {
         guard let file=validatedLink(name) else{return nil}
         let limit=max(128,min(pixels,3200))
         if file.pathExtension.lowercased()=="eps"{
             guard let image=EmbeddedEPS.image(file:file,pixels:limit) else{return nil}
-            return encode(image,asJPG:true)
+            return image
         }
         if Self.unspecifiedExtraSample(file),
            let (image,w,h)=Self.plateSource(file,pixels:limit,skipExtra:true,forDisplay:true),
@@ -186,13 +196,12 @@ final class Artwork {
                              space:space,bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue) {
             ctx.interpolationQuality = .high
             ctx.draw(image,in:CGRect(x:0,y:0,width:w,height:h))
-            if let preview=ctx.makeImage(){return encode(preview,asJPG:true)}
+            if let preview=ctx.makeImage(){return preview}
         }
         guard let src=CGImageSourceCreateWithURL(file as CFURL,nil) else{return nil}
         let opts=[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceThumbnailMaxPixelSize:limit,kCGImageSourceCreateThumbnailWithTransform:true] as CFDictionary
         guard let img=CGImageSourceCreateThumbnailAtIndex(src,0,opts) else{return nil}
-        let opaque=[CGImageAlphaInfo.none,.noneSkipFirst,.noneSkipLast].contains(img.alphaInfo)
-        return encode(img,asJPG:opaque)
+        return img
     }
 
     // ImageIO can interpret a fifth, unspecified TIFF sample as transparency.

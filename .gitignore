@@ -25,3 +25,6 @@ output/playwright/
 # macOS build products
 *.app/
 *.iconset/
+
+# Rust build products
+Engine/target/

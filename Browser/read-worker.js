@@ -1,5 +1,5 @@
 'use strict'
-importScripts('lib/pdf-lib.js','lib/fzstd.js','lib/fflate.js','parse.js')
+importScripts('lib/pdf-lib.js','engine-worker.js')
 
 // The worker only receives a File chosen by the user. No document scripts are run.
 const { PDFDocument, PDFName, decodePDFRawStream } = PDFLib
@@ -55,7 +55,7 @@ function privateData(pages){
         }
         if(length){
             progress('正在解壓 Illustrator 資料…')
-            return unpack(join(parts,length))
+            return join(parts,length)
         }
     }
 }
@@ -109,15 +109,39 @@ async function printGrid(){
     for(let i=0;i<size;i++)for(let c=0;c<3;c++)table[3*i+c]=colors[4*i+c]
     return table
 }
-async function parseNative(bytes,meta){
+async function parseNative(bytes,meta,{legacy=false,fonts=[]}={}){
+    if(bytes.byteLength>maxBytes)fail('原生資料超過 384 MiB。')
     progress('正在整理畫板、圖層及路徑…')
-    coords=new Float32Array(65536)
+    const plain=asText(bytes.subarray(0,8)).startsWith('%!PS')
     let table=null
-    if(/%AI9_ColorModel:\s*2\b/.test(asText(bytes.subarray(0,1024*1024)))){
+    // A compressed header can't report its color model until the Rust
+    // decoder has opened it. The small grid is ignored by RGB documents.
+    if(!plain||/%AI9_ColorModel:\s*2\b/.test(asText(bytes.subarray(0,1024*1024)))){
         try{table=await printGrid()}catch{}
     }
+    if(!legacy)try{
+        progress('正在用 Rust 解析圖稿…')
+        const engine=await openEngine(bytes,table,fonts)
+        meta.native=true
+        meta.engine='rust'
+        meta.parseMS=engine.parseMS
+        meta.parsed=engine.parsed
+        if(table&&meta.parsed.colorMode==='CMYK'){
+            meta.parsed.printTable=table
+            meta.parsed.printProfile='CMYK 螢幕模擬'
+        }
+        return engine.command
+    }catch{
+        meta.fallback=true
+        progress('正在使用相容模式讀取圖稿…')
+    }
+    importScripts('lib/fzstd.js','lib/fflate.js','parse.js')
+    coords=new Float32Array(65536)
+    const start=performance.now()
+    bytes=unpack(bytes)
     const data=parseArtwork(bytes.buffer,PathRecord,{printColor:table&&makePrintConverter(table)})
-    if(table){
+    meta.parseMS=performance.now()-start
+    if(table&&data.colorMode==='CMYK'){
         data.printTable=table
         data.printProfile='CMYK 螢幕模擬'
     }
@@ -125,17 +149,19 @@ async function parseNative(bytes,meta){
         // Retain just the actual embedded pixels, not the whole decoded PS buffer.
         for(const item of data.images)if(item.pixel)item.pixel.pixels=item.pixel.pixels.slice()
         meta.native=true
+        meta.engine='js'
         meta.parsed=data
         meta.coords=coords.subarray(0,used)
     }
 }
-async function inspect(file){
+async function inspect(options){
+    const file=options.file||options
     if(!file.size||file.size>512*1024*1024)fail('請選取非空白、大小不超過 512 MiB 的檔案。')
     progress('正在讀取檔案結構…')
     const input=new Uint8Array(await file.arrayBuffer())
     const head=asText(input.subarray(0,1024))
     const meta={name:file.name,size:file.size,native:false,pages:[],pdfLayers:[]}
-    let bytes,reason
+    let bytes,reason,command
     if(head.startsWith('%!PS'))bytes=input
     else if(head.includes('%PDF-')){
         let pdf
@@ -160,15 +186,16 @@ async function inspect(file){
         }catch{}
         try{bytes=privateData(pages)}catch(e){reason=e.message}
     }else fail('無法辨認格式，請開啟 .ai、.ait、PDF 或相容的 EPS。')
-    if(bytes)try{await parseNative(bytes,meta)}catch(error){reason=error.message}
+    if(bytes)try{command=await parseNative(bytes,meta,options)}catch(error){reason=error.message}
     if(!meta.native&&!meta.pages.length&&!meta.thumbnail)fail(reason||'找不到可預覽的圖稿。')
     const transfers=[]
     if(meta.parsed){
-        transfers.push(meta.coords.buffer)
+        if(meta.coords)transfers.push(meta.coords.buffer)
         if(meta.parsed.printTable)transfers.push(meta.parsed.printTable.buffer)
-        for(const o of meta.parsed.images)if(o.pixel)transfers.push(o.pixel.pixels.buffer)
+        for(const o of meta.parsed.images)if(o.pixel?.pixels)transfers.push(o.pixel.pixels.buffer)
     }
     progress('正在繪製圖稿…')
+    if(command)onmessage=command
     postMessage({meta},transfers)
 }
 onmessage=e=>inspect(e.data).catch(error=>postMessage({error:error.message||'檔案讀取失敗。'}))

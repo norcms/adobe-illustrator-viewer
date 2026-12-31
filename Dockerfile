@@ -1,8 +1,18 @@
+FROM rust:1.95-slim-bookworm AS engine
+RUN rustup target add wasm32-unknown-unknown
+WORKDIR /src/Engine
+COPY Engine/Cargo.toml Engine/Cargo.lock ./
+COPY Engine/src/ ./src/
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    cargo build --locked --release --target wasm32-unknown-unknown
+
 FROM node:24-alpine AS build
 WORKDIR /src/Browser
 COPY Browser/package*.json ./
 RUN npm ci --omit=optional --ignore-scripts --no-fund --no-audit
 COPY Browser/ ./
+COPY Engine/NOTICES.txt /src/Engine/NOTICES.txt
+COPY --from=engine /src/Engine/target/wasm32-unknown-unknown/release/ifv_engine.wasm /src/Engine/target/wasm32-unknown-unknown/release/ifv_engine.wasm
 RUN node build.mjs && node test.mjs
 
 FROM nginx:1.28-alpine

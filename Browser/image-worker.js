@@ -83,7 +83,7 @@ async function psd(file,max,reply){
     for(let j=0;j<rgba.length;j+=4){
         rgba[j+3]=alpha?alphaPlane[j/4]:255
     }
-    return createImageBitmap(result)
+    return result
 }
 // TIFF LZW strips use MSB-first codes and early width changes.
 function lzw(src,dst){
@@ -158,7 +158,7 @@ async function tiff(file,max,reply){
     }
     if(cmyk)await convertPreview(result,reply)
     for(let j=0;j<rgba.length;j+=4)rgba[j+3]=alphas?alphas[j/4]:255
-    return createImageBitmap(result)
+    return result
 }
 function ascii85(a){
     const result=new Uint8Array(Math.min(a.length*2,100000000))
@@ -200,7 +200,7 @@ async function eps(file,max){
     const data=jpg.getData({width,height,forceRGBA:jpg.numComponents!==4,isSourcePDF:normal})
     if(data.length!==width*height*4)invalid()
     if(jpg.numComponents===4)await printToRGB(data)
-    return createImageBitmap(new ImageData(new Uint8ClampedArray(data.buffer,data.byteOffset,data.length),width,height))
+    return new ImageData(new Uint8ClampedArray(data.buffer,data.byteOffset,data.length),width,height)
 }
 async function render(file,size,reply){
     if(/\.psd$/i.test(file.name))return psd(file,size,reply)
@@ -214,11 +214,23 @@ async function render(file,size,reply){
     finally{img.close()}
 }
 onmessage=async e=>{
-    const {file,size,keepInk}=e.data
+    const {file,size,keepInk,raw}=e.data
     try{
         const reply={}
-        const img=await render(file,size,keepInk===true?reply:null)
-        reply.img=img
-        postMessage(reply,reply.ink?[img,reply.ink.pixels.buffer]:[img])
+        let img=await render(file,size,keepInk===true?reply:null)
+        // Rust consumes straight RGBA. For PSD, TIFF and EPS this avoids a
+        // lossy canvas premultiply/unpremultiply round trip and a GPU upload.
+        if(raw&&!(img instanceof ImageData)){
+            const {width,height}=img
+            const surface=new OffscreenCanvas(width,height)
+            const c=surface.getContext('2d',{willReadFrequently:true})
+            c.drawImage(img,0,0);img.close()
+            img=c.getImageData(0,0,width,height)
+            surface.width=surface.height=0
+        }else if(!raw&&img instanceof ImageData)img=await createImageBitmap(img)
+        reply.img=raw?{width:img.width,height:img.height,data:img.data}:img
+        const transfers=[raw?img.data.buffer:img]
+        if(reply.ink)transfers.push(reply.ink.pixels.buffer)
+        postMessage(reply,transfers)
     }catch{postMessage({unavailable:true})}
 }

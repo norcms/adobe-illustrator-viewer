@@ -1,5 +1,12 @@
 **
 !Dockerfile
+!Engine/
+!Engine/Cargo.toml
+!Engine/Cargo.lock
+!Engine/NOTICES.txt
+!Engine/src/
+!Engine/src/**/*.rs
+Engine/target/
 !Browser/
 !Browser/package.json
 !Browser/package-lock.json

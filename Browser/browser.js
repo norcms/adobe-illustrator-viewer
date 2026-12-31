@@ -1,3 +1,5 @@
+import {createViewport} from './viewport.js'
+
 const appName=document.title
 
 export function createFileController({load,close,command,notify}){
@@ -10,7 +12,8 @@ export function createFileController({load,close,command,notify}){
     function release(job){
         if(!job)return
         job.closed=true
-        job.worker?.terminate()
+        if(job.raster)job.raster.close()
+        else job.worker?.terminate()
         job.images?.terminate()
         job.end?.()
         job.pdf?.then(pdf=>pdf.destroy()).catch(()=>{})
@@ -22,7 +25,7 @@ export function createFileController({load,close,command,notify}){
         $('#loading').hidden=true
     }
     function hydrate(meta){
-        if(!meta.parsed)return
+        if(!meta.coords)return
         const a=meta.coords
         function path(ref){
             const p=new Path2D()
@@ -83,12 +86,12 @@ export function createFileController({load,close,command,notify}){
             const reset=()=>{w.terminate();job.images=null;done()}
             const timeout=setTimeout(reset,30000)
             job.end=reset;w.onerror=reset;w.onmessage=e=>done(e.data)
-            w.postMessage({file,size,keepInk})
+            w.postMessage({file,size,keepInk,raw:!!job.raster})
         })
     }
-    function choose(entry,assets){
+    function choose(entry,assets,legacy=new URLSearchParams(location.search).get('engine')==='js'){
         cancel()
-        const job=request={entry,file:entry.file,assets,loaded:0,worker:new Worker('read-worker.js')}
+        const job=request={entry,file:entry.file,assets,legacy,loaded:0,worker:new Worker('read-worker.js')}
         $('#catalog').close()
         $('#about').close()
         $('#message').hidden=true
@@ -104,9 +107,18 @@ export function createFileController({load,close,command,notify}){
             if(request!==job)return
             if(progress){status(progress);return}
             if(error)return failed(error)
-            job.worker.terminate()
+            if(meta.engine==='rust'){
+                job.raster=meta.parsed.raster=createViewport(job.worker,$('#stage'),()=>{
+                    if(request===job||(!request&&active===job))choose(entry,assets,true)
+                })
+            }else job.worker.terminate()
             try{
                 hydrate(meta)
+                if(meta.parsed){
+                    meta.parsed.engine=meta.engine
+                    meta.parsed.parseMS=meta.parseMS
+                    if(meta.fallback)meta.parsed.warnings.push('Rust 引擎未能載入或解析圖稿，已使用 JavaScript 相容模式。')
+                }
                 meta.readLink=(name,size,keepInk)=>match(job,name,size,keepInk)
                 meta.renderPage=(idx,size)=>page(job,idx,size)
                 const opened=await load(meta,()=>request===job)
@@ -114,15 +126,18 @@ export function createFileController({load,close,command,notify}){
                 if(request===job)cancel()
             }catch(e){failed(e.message)}
         }
-        job.worker.postMessage(job.file)
+        job.worker.postMessage({file:job.file,legacy,fonts:entry.fonts||[]})
     }
     function openEntry(entry,list){
         const dir=entry.path.slice(0,-entry.file.name.length)
         const assets=new Map()
         // Only files explicitly selected together or in the document's own Links directory.
+        entry.fonts=[]
         for(const x of list){
             const path=x.path.slice(0,-x.file.name.length)
             if(key(path)===key(dir+'Links/')||(!path&&!dir))assets.set(key(x.file.name),x.file)
+            if(entry.fonts.length<100&&x.file.size<=64*1024*1024&&/\.(otf|ttf)$/i.test(x.file.name)
+                &&[key(dir+'Fonts/'),key(dir+'Document fonts/')].includes(key(path)))entry.fonts.push(x.file)
         }
         choose(entry,assets)
     }
@@ -219,12 +234,15 @@ export function createFileController({load,close,command,notify}){
             if(el.tagName==='KBD')el.textContent=el.textContent.replaceAll('⌘','Ctrl + ')
         }
         for(const id of ['#open','#browse'])$(id).onclick=()=>fileInput.click()
-        $('#reload').onclick=()=>{if(active)choose(active.entry,active.assets)}
+        $('#reload').onclick=()=>{if(active)choose(active.entry,active.assets,active.legacy)}
+        $('#changeEngine').onclick=()=>{if(active)choose(active.entry,active.assets,!!active.raster)}
         $('#panel').addEventListener('click',()=>$('#panel').setAttribute('aria-expanded',String(!$('aside').hidden)))
     }
     function displayed(doc){
         release(active);active=request;request=null
         active.doc=doc
+        $('#changeEngine').hidden=!doc.native
+        $('#changeEngine').textContent=active.raster?'以 JavaScript 相容模式重新開啟':'以 Rust 引擎重新開啟'
         $('#loading').hidden=true
         document.title=doc.name+' · '+appName
         if(matchMedia('(max-width: 760px)').matches)$('aside').hidden=true

@@ -1,10 +1,10 @@
-name: illustrator-file-viewer
+name: illustrator-file-viewer-v2
 services:
   web:
     build: .
-    image: illustrator-file-viewer:local
+    image: illustrator-file-viewer:2.0.0
     ports:
-      - "${VIEWER_BIND:-127.0.0.1}:${VIEWER_PORT:-8787}:8080"
+      - "${VIEWER_BIND:-127.0.0.1}:${VIEWER_PORT:-8788}:8080"
     read_only: true
     tmpfs:
       - /tmp:size=32m,noexec,nosuid,nodev

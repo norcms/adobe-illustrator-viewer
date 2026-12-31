@@ -1,0 +1,23 @@
+[package]
+name = "ifv_engine"
+version = "2.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+tiny-skia = { version = "0.11.4", default-features = false, features = ["std","simd"] }
+encoding_rs = "0.8"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+memchr = "2"
+ruzstd = "0.8"
+flate2 = "1"
+ttf-parser = "0.25"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

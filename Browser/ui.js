@@ -329,7 +329,9 @@ function start(){
         if(canvas.width!==w*r||canvas.height!==h*r){canvas.width=w*r;canvas.height=h*r}
         ctx.setTransform(r,0,0,r,0,0)
         ctx.clearRect(0,0,w,h)
-        render(ctx,b,left(),topY(),zoom)
+        if(doc.raster&&mode==='native'){
+            doc.raster.draw({board:b,left:left(),top:topY(),zoom,w,h,ratio:r})
+        }else render(ctx,b,left(),topY(),zoom)
         if(selection&&shown(selection)&&within(selection,b)){
             const [x,y,x2,y2]=selection.box
             const ax=left()+(Math.max(x,b.x)-b.x)*zoom-2,ay=topY()+(b.y-Math.min(b.y,y2))*zoom-2
@@ -376,7 +378,8 @@ function start(){
         if(!p||!p.isConnected)return
         const z=Math.min(152/b.w,104/b.h)
         p.width=Math.max(1,Math.round(b.w*z));p.height=Math.max(1,Math.round(b.h*z))
-        render(p.getContext('2d'),b,0,0,z,true)
+        if(doc.raster&&mode==='native')doc.raster.thumb(b,p,z)
+        else render(p.getContext('2d'),b,0,0,z,true)
         if(mode==='pdf')loadPage(b,true)
     }
     const observer=new IntersectionObserver(entries=>{
@@ -560,6 +563,16 @@ function start(){
         $('#focusBar').hidden=!solo;$('#focusName').textContent=solo?.name||''
         $('#mode').textContent=modeTitle()+(doc.aligned?' ⇄':'')
         $('#mode').title=doc.aligned?'切換 PDF 與原生重組預覽':'查看檔案資料'
+        const engine=$('#engine')
+        engine.hidden=!doc.engine||mode!=='native'
+        if(doc.raster){
+            doc.raster.visibility(doc.nodes,solo?.id??-1)
+            if(mode!=='native')doc.raster.hide()
+        }else if(doc.engine){
+            engine.dataset.ready='true'
+            engine.textContent='JS · Canvas'
+            engine.title='JavaScript 相容模式，查看檔案資料'
+        }
         renderTree();details();invalidate()
     }
     function fileInfo(){
@@ -571,6 +584,10 @@ function start(){
         add('AI 圖層',doc.layers.length||'未取得')
         if(doc.pdfLayers.length)add('PDF 顯示群組',doc.pdfLayers.length)
         if(doc.native){
+            if(doc.engine){
+                add('圖稿引擎',doc.raster?'Rust · WebAssembly':'JavaScript 相容模式')
+                if(doc.raster&&mode==='native')add('顯示方式',$('#engine').textContent.split(' · ').at(-1))
+            }
             add('文字物件',doc.stories.length)
             add('影像物件',doc.images.length)
             add('已配對的連結影像',doc.images.filter(o=>o.high).length+' / '+doc.images.filter(o=>o.linked).length)
@@ -607,6 +624,7 @@ function start(){
     const bindClick=(id,fn)=>$('#'+id).onclick=fn
     bindClick('dismiss',()=>$('#about').close())
     bindClick('info',fileInfo)
+    bindClick('engine',fileInfo)
     bindClick('mode',()=>{
         if(!doc.aligned)return fileInfo()
         if(mode==='native'){mode='pdf';reset()}
@@ -667,8 +685,18 @@ function start(){
         if(Math.hypot(x,y)>3)drag.moved=true
         if(drag.moved){canvas.style.cursor='grabbing';auto=false;dx=drag.dx+x;dy=drag.dy+y;invalidate()}
     }
+    let pickSerial=0
     canvas.onpointerup=e=>{
-        if(drag&&!drag.moved&&canToggle())pick(hit(e.offsetX,e.offsetY),true)
+        if(drag&&!drag.moved&&canToggle()){
+            if(doc.raster){
+                const board=current(),d=doc,serial=++pickSerial
+                const x=(e.offsetX-left())/zoom,y=(e.offsetY-topY())/zoom
+                if(x<0||x>board.w||y<0||y>board.h)pick(null)
+                else doc.raster.hit(idx,x,y).then(id=>{
+                    if(serial===pickSerial&&doc===d&&current()===board&&id!=null)pick(doc.nodes[id]||null,true)
+                })
+            }else pick(hit(e.offsetX,e.offsetY),true)
+        }
         drag=null;canvas.style.cursor=space?'grab':''
     }
     canvas.onpointercancel=()=>{drag=null}
@@ -706,10 +734,13 @@ function start(){
         // Load visible and preview-less assets first. Size each decode to the
         // placed extent rather than decoding every source at full resolution.
         const maxPixels=new Map()
+        const placements=new Map()
         const inkLinks=new Set()
         const overprints=d.printTable?d.nodes.filter(o=>o.overprintK>0&&o.overprintK<1&&o.box):[]
         let inkChecks=250000
         for(const o of linked){
+            if(!placements.has(o.name))placements.set(o.name,[])
+            placements.get(o.name).push(o.id)
             const extent=o.box?Math.max(o.box[2]-o.box[0],o.box[3]-o.box[1]):600
             const cap=linked.length>16?Math.max(2048,Math.ceil(extent*1.1)):3200
             const size=Math.max(512,Math.min(3200,cap,Math.ceil(extent*2.6)))
@@ -740,20 +771,30 @@ function start(){
                 const {img,ink}=result||{}
                 if(img)budget-=(img.naturalWidth||img.width)*(img.naturalHeight||img.height)
                 if(ink)inkBudget-=ink.width*ink.height
+                if(img&&d.raster){
+                    const ack=await d.raster.link(placements.get(key),img,ink)
+                    if(!ack||doc!==d)return
+                }
                 files.set(key,result)
             }
             if(files.get(key)?.img){
                 const {img,ink}=files.get(key)
-                item.bitmap=img;item.high=true
-                if(ink)item.ink=ink
+                item.high=true
+                if(!d.raster){
+                    item.bitmap=img
+                    if(ink)item.ink=ink
+                }
                 if(d.nodes.length<10000&&within(item,current())&&performance.now()-updated>460){
+                    d.raster?.refresh()
                     invalidate()
                     updated=performance.now()
                 }
             }
         }
         if(doc===d){
-            if(inkLinks.size){
+            if(d.raster){
+                if(linked.some(o=>o.high))d.raster.refresh()
+            }else if(inkLinks.size){
                 prepareInkPaint(d,d.printTable)
                 for(const item of linked)delete item.ink
             }
@@ -794,6 +835,11 @@ function start(){
         $('#query').value='';$('#local').checked=true
         $('#filename').textContent=doc.name
         $('#filename').title=doc.name
+        const engine=$('#engine')
+        engine.dataset.parseMs=doc.parseMS?.toFixed(1)||''
+        engine.dataset.engine=doc.engine||''
+        delete engine.dataset.board
+        delete engine.dataset.renderMs
         document.body.classList.add('opened')
         $('#home').hidden=true;$('main').hidden=false;$('aside').hidden=false
         // Prefer a selected overview when the original file also contains its individual panels.
