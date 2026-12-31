@@ -110,7 +110,7 @@ function start(){
                 for(const g of o.glyphs){
                     c.save();c.translate(g.x,g.y);c.rotate(g.angle);c.scale(1,-1)
                     const family=/MSung|Agatho|Times/i.test(g.font)?'"Songti TC","Times New Roman",serif':'"PingFang HK","Helvetica Neue",sans-serif'
-                    c.font=(/Bold/i.test(g.font)?650:/Medium/i.test(g.font)?500:400)+' '+g.size+'px '+family
+                    c.font=g.face?g.size+'px "'+g.face+'"':(/Bold/i.test(g.font)?650:/Medium/i.test(g.font)?500:400)+' '+g.size+'px '+family
                     c.fillStyle=g.color
                     if(g.stroke){c.strokeStyle=g.stroke;c.lineWidth=g.weight;c.lineJoin='round';c.strokeText(g.ch,0,0)}
                     c.fillText(g.ch,0,0);c.restore()
@@ -373,7 +373,7 @@ function start(){
             return
         }
         const b=o.box
-        info.append(make('div','caption',typeName[o.type]+(o.locked?'　·　原檔鎖定':'')+(b?'　·　'+Math.round(b[2]-b[0])+' × '+Math.round(b[3]-b[1])+' pt':'')))
+        info.append(make('div','caption',(o.guide?'非印刷參考線':typeName[o.type])+(o.locked?'　·　原檔鎖定':'')+(b?'　·　'+Math.round(b[2]-b[0])+' × '+Math.round(b[3]-b[1])+' pt':'')))
         info.append(make('strong','',o.name))
         const desc=o.type==='image'?(o.high?'來自 Links 的高清圖':o.pixel?(o.linked?'檔內預覽':'內嵌影像')+'　'+o.pixel.width+' × '+o.pixel.height+' px':'找不到可顯示的影像'):o.type==='text'?o.fonts.join('、'):o.children.length?'全檔共 '+o.children.length+' 個直屬項目':o.fill||o.stroke
         if(desc)info.append(make('div','desc',desc))
@@ -410,6 +410,11 @@ function start(){
             add('已配對的連結影像',doc.images.filter(o=>o.high).length+' / '+doc.images.filter(o=>o.linked).length)
             const fonts=[...new Set(doc.stories.flatMap(t=>t.fonts))]
             if(fonts.length)add('原稿字體',fonts.join('\n'))
+            if(doc.colorMode)add('原稿色彩模式',doc.colorMode)
+            if(doc.printProfile&&doc.colorMode==='CMYK')add('向量色彩預覽',doc.printProfile)
+            if(doc.packageFonts?.length)add('隨檔載入的字體',doc.packageFonts.join('\n'))
+            const guides=doc.nodes.filter(o=>o.guide).length
+            if(guides)add('參考線',guides+' 條，預設隱藏')
             el.append(make('div','note','原生預覽按可讀取的路徑及文字重組，字體、透明度、特效與原稿可能有差異。連結影像優先取用同一資料夾內 Links 的同名檔案。'))
         }
         for(const t of doc.warnings)el.append(make('div','note',t))

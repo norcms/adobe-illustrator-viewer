@@ -88,3 +88,27 @@ if(process.argv[3]){
   }
   console.log('OK  12 boards, 9 layers, 39 placements, 98 alpha rasters and outlined artwork')
 }
+
+// Treat guides as optional, nonprinting layer items. The DSC plate list is
+// the same in RGB and CMYK documents, so prefer the AI color model marker.
+const modelTest=[
+ '%!PS-Adobe-3.0','%%BoundingBox: 0 0 200 200',
+ '%%DocumentProcessColors: Cyan Magenta Yellow Black','%AI9_ColorModel: 2',
+ '%AI5_BeginLayer','1 1 1 1 0 0 1 0 90 120 240 0 50 0 Lb','(Test) Ln',
+ '0 90 m','200 90 L','(N) *','8 10 m','60 50 L','N',
+ '1 O','0 0 0 0 k','20 30 m','80 30 L','55 100 L','f',
+ '%AI5_BeginPlace','%%FileType: 0','[1 0 0 1 0 0] 0 0 50 50 4 4 0','(photo.eps)','%AI5_EndPlace',
+ '0 0.3 0 0 0 Xy','LB','%AI5_EndLayer--','%%EOF'
+].join('\r')
+const profile=v=>[1-v[0],1-v[1],1-v[2]]
+const inspecting=parse(new TextEncoder().encode(modelTest).buffer,Path2D,{includeGuides:true,printColor:profile})
+assert.equal(inspecting.colorMode,'CMYK')
+const [guide,unpainted,knockout,photo]=inspecting.layers[0].children
+assert(guide.guide&&!guide.visible&&!guide.original)
+assert(unpainted.unpainted&&!unpainted.visible)
+assert.equal(knockout.fill,null)
+assert.equal(photo.alpha,.3)
+const rgbTest=parse(new TextEncoder().encode(modelTest.replace('ColorModel: 2','ColorModel: 1')).buffer,Path2D,{printColor:profile})
+assert.equal(rgbTest.colorMode,'RGB')
+assert.equal(rgbTest.layers[0].children[0].fill,'#ffffff')
+console.log('OK  optional guides, unpainted paths, post-placement opacity and document color model')

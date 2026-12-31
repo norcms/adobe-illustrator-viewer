@@ -1,8 +1,12 @@
 # Illustrator File Viewer
 
-在瀏覽器開啟 Illustrator 圖稿，逐頁查看畫板、展開圖層和群組，或搜尋及複製可讀取的文字。圖稿由瀏覽器內的 Web Worker 在本機解析，無需安裝 Illustrator 或上傳設計檔。
+在 Mac App 或瀏覽器開啟 Illustrator 圖稿，逐頁查看畫板、展開圖層和群組，或搜尋及複製可讀取的文字。圖稿在本機解析，無需安裝 Illustrator 或上傳設計檔。
 
-## 開始使用
+## Mac App
+
+Apple Silicon Mac 可以使用[獨立 App](Mac/README.md)。支援從 Finder 開啟圖稿、自動配對 Links 圖片及隨附字體、最近文件和離線檢視。從儲存庫根目錄執行 `./Mac/build.sh` 可建置 `outputs/Illustrator File Viewer.app`。
+
+## 網頁版
 
 需要 Docker 和 Docker Compose v2 或更新版本。在專案根目錄執行以下指令。
 
@@ -20,7 +24,7 @@ docker compose up -d --build --wait
 
 瀏覽器可能將選取資料夾描述為「上傳」。程式只讀取選定的圖稿及配對影像，沒有上傳 API，不會將檔案寫入容器。關閉圖稿或重新整理頁面即清除檔案選擇。
 
-## 部署與開發
+## 網頁版部署與開發
 
 Docker 只提供靜態檔案。也可使用 Node.js 24 建置，將 `Browser/dist` 部署到靜態網站服務。詳見[建置、部署及相容性說明](Browser/README.md)。
 

@@ -1,5 +1,5 @@
 'use strict';
-function parseArtwork(input, Path=Path2D) {
+function parseArtwork(input, Path=Path2D, {includeGuides=false,printColor=null}={}) {
     // Keep one character per byte. TextDecoder('latin1') performs Windows-1252
     // substitutions, which would corrupt raster data and the text engine stream.
     function binary(a) {
@@ -94,6 +94,10 @@ function parseArtwork(input, Path=Path2D) {
     }
     const firstLayer=raw.search(/%AI\d+_BeginLayer/)
     const header=raw.substring(0,firstLayer===-1?Math.min(raw.length,24000000):firstLayer)
+    // The DSC plate list can name CMYK inks even in an RGB document.
+    const model=/%AI9_ColorModel:\s*(\d+)/.exec(header)?.[1]
+    const colorMode=model==='2'?'CMYK':model==='1'?'RGB':null
+    if(colorMode==='RGB')printColor=null
     const bounds=/%%(?:HiRes)?BoundingBox:\s*([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)/g
     let fallback
     for(const m of header.matchAll(bounds))fallback=m.slice(1).map(Number)
@@ -110,7 +114,9 @@ function parseArtwork(input, Path=Path2D) {
         const name=/%_\((.*?)\) \/(?:UnicodeString|String) \(Name\)/.exec(block)
         board(l,t,r-l,t-b,name?label(name[1]):'',/%_1 \/Bool \(IsArtboardSelected\)/.test(block))
     }
-    const processColor=([c,m,y,k],tint=0)=>rgb([c,m,y].map(n=>(1-n*(1-tint))*(1-k*(1-tint))))
+    const processColor=([c,m,y,k],tint=0)=>printColor
+        ?rgb(printColor([c,m,y,k].map(n=>n*(1-tint))))
+        :rgb([c,m,y].map(n=>(1-n*(1-tint))*(1-k*(1-tint))))
     for(const g of header.matchAll(/%AI\d+_BeginGradient: ?\((.+?)\)([\s\S]*?)%AI\d+_EndGradient/g)){
         const stops=[]
         for(const stop of g[2].matchAll(/%_([-\d. ][^\r\n]*) Bs\b/g)){
@@ -137,7 +143,7 @@ function parseArtwork(input, Path=Path2D) {
                 const count=Math.min(src.length-styles.length,r[1])
                 for(let i=0;i<count;i++)styles.push(r[0][0][6]||{})
             }
-            const text=src.replace(/\d/g,(c,i)=>styles[i]?.[13]===1?'⁰¹²³⁴⁵⁶⁷⁸⁹'[c]:c).trimEnd().replace(/\r/g,'\n')
+            const text=src.replace(/\d/g,(c,i)=>styles[i]?.[13]===1?'⁰¹²³⁴⁵⁶⁷⁸⁹'[c]:c).replace(/\r+$/,'').replace(/\r/g,'\n')
             const obj=record('text',text||'空白文字')
             stories.push(obj);obj.text=text;obj.glyphs=[]
             obj.fonts=[...new Set(styles.map(st=>fonts[st[0]]).filter(Boolean))]
@@ -234,7 +240,7 @@ function parseArtwork(input, Path=Path2D) {
         return obj
     }
     let attrs=[],free=0,compound=false,lastOp,clip=false,stroke='#000000',fill='#000000',alpha=1,width=1,join=0,cap=0,dash=[],grad=null,gradName,fillRule='nonzero'
-    let shape=null
+    let shape=null,justPlaced=null,overprintFill=false
     function paint(op){
         if(!shape)return
         const mask=clip
@@ -243,9 +249,17 @@ function parseArtwork(input, Path=Path2D) {
             parent.clipBox=shape.box
             clip=false
         }
+        if(includeGuides&&!mask&&op==='N'){
+            const item=append(record('path','無填色及描邊路徑'))
+            Object.assign(item,shape,{unpainted:true,visible:false,original:false,fill:null,
+                stroke:'#00bccc',width:1,cap:0,join:0,dash:[4,3],fillRule:'nonzero',alpha:1})
+        }
         if(/[sbf]/i.test(op)){
             const obj=append(record('path',shape.complex?'複合路徑':'路徑'))
             Object.assign(obj,shape,{alpha,fill:/[bf]/i.test(op)?fill:null,stroke:/[sb]/i.test(op)?stroke:null,width,cap,join,dash,grad,fillRule})
+            // Zero-ink CMYK fills with overprint may sit above a shadow.
+            // A white canvas fill here would cover the underlying appearance.
+            if(printColor&&overprintFill&&obj.fill==='#ffffff'&&!grad)obj.fill=null
             // Illustrator emits the clipping path last. Its fill is a backdrop
             // to the clipped art, not an opaque cover over the entire group.
             if(mask&&obj.fill){
@@ -268,6 +282,8 @@ function parseArtwork(input, Path=Path2D) {
         if(ln.startsWith('%_') && (ln.endsWith(' Lb')||ln.endsWith(' Ln')||ln==='%_LB'))ln=ln.slice(2)
         if(ln.startsWith('%'))continue
         const tokens=ln.split(/\s+/), op=tokens.at(-1)
+        const placed=justPlaced
+        justPlaced=null
         if(op==='Lb'){
             attrs=tokens.slice(0,-1).map(Number)
             const lyr=record('layer','圖層 '+(layers.length+1))
@@ -280,7 +296,10 @@ function parseArtwork(input, Path=Path2D) {
         }else if(op==='LB'){
             while(parent!==root&&parent.type!=='layer')leave()
             leave()
-        }else if(op==='LPImage')imagePart(binaryParts[+tokens[0]])
+        }else if(op==='LPImage'){
+            const item=imagePart(binaryParts[+tokens[0]])
+            if(item?.linked)justPlaced=item
+        }
         else if(op==='q'||op==='u'){
             enter(record('group',op==='q'?'剪裁群組':'群組'))
         }else if(op==='Q'||op==='U'){
@@ -297,9 +316,11 @@ function parseArtwork(input, Path=Path2D) {
             else if(vals.slice(0,4).every(Number.isFinite)&&vals.length>=4)col=processColor(vals,Number(spot?.[1]||0))
             else continue
             if(op===op.toUpperCase())stroke=col;else fill=col
-        }else if(op==='XR')fillRule=+tokens[0]?'evenodd':'nonzero'
+        }else if(op==='O')overprintFill=+tokens[0]===1
+        else if(op==='XR')fillRule=+tokens[0]?'evenodd':'nonzero'
         else if(op==='Xy'){
             alpha=+tokens[1]
+            if(placed)placed.alpha=alpha
             if(lastObject?.type==='group'&&alpha!==1&&lastObject===parent.children.at(-1)&&lastObject.children.length>1){
                 lastObject.alpha=alpha
             }
@@ -330,6 +351,12 @@ function parseArtwork(input, Path=Path2D) {
         }else if(op==='*'&&/^\([sSfFbBnN]\)\s+\*$/.test(ln)){
             // Guide termination is a path boundary, even when the guide is not painted.
             // Otherwise its subpath becomes part of the next filled object.
+            if(includeGuides&&shape?.box){
+                if(ln[1]===ln[1].toLowerCase())shape.path.closePath()
+                const guide=append(record('path','參考線'))
+                Object.assign(guide,shape,{guide:true,visible:false,original:false,fill:null,stroke:'#00bccc',
+                    width:1,cap:0,join:0,dash:[4,3],fillRule:'nonzero',alpha:1})
+            }
             shape=null;clip=false;grad=null
         }else if(op==='h')shape?.path.closePath()
         else if(op==='W')clip=true
@@ -363,5 +390,5 @@ function parseArtwork(input, Path=Path2D) {
         const [x,y,r,t]=root.box;board(x,t,r-x,t-y,'圖稿範圍')
     }
     if(nodes.some(n=>n.incomplete))warnings.push('部分文字缺少定位資料')
-    return {boards,root,nodes,layers,stories,images,warnings}
+    return {boards,root,nodes,layers,stories,images,warnings,colorMode}
 }
