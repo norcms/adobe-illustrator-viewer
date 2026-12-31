@@ -39,6 +39,15 @@ final class Host:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
         prepareMenu()
         let config=WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        // Do not suspend a partially loaded document when another window
+        // covers the viewer. Let the OS throttle idle previews in production.
+        if #available(macOS 14.0, *) {
+            #if SMOKE
+            config.preferences.inactiveSchedulingPolicy = .none
+            #else
+            config.preferences.inactiveSchedulingPolicy = .throttle
+            #endif
+        }
         config.setURLSchemeHandler(self,forURLScheme:"ifviewer")
         config.userContentController.add(self,name:"app")
         view=Surface(frame:.zero,configuration:config)
@@ -189,6 +198,7 @@ final class Host:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
         case "displayed":
             if let file=pending,file.id==m["text"] as? String {
                 current=file;pending=nil
+                tasks.async { file.native=nil }
                 window.title="Illustrator File Viewer  —  "+file.url.lastPathComponent
                 window.representedURL=file.url
                 #if !SMOKE
@@ -213,7 +223,11 @@ final class Host:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
         decisionHandler(url?.scheme=="ifviewer" && url?.host=="app" ? .allow:.cancel)
     }
     func webViewWebContentProcessDidTerminate(_ webView:WKWebView){
+        #if SMOKE
+        NSLog("IFV web content terminated");exit(7)
+        #else
         generation+=1;ready=false;current=nil;pending=nil;window.title="Illustrator File Viewer";window.representedURL=nil;webView.reload()
+        #endif
     }
     func webView(_ webView:WKWebView,stop task:WKURLSchemeTask){active.remove(ObjectIdentifier(task))}
     func webView(_ webView:WKWebView,start task:WKURLSchemeTask){
@@ -239,6 +253,8 @@ final class Host:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKURLS
                     content=doc.pdfPage(number:Int(parts[3]) ?? 0,pixels:Int(parts[4]) ?? 0);mime="image/png"
                 case "link" where parts.count==5:
                     content=doc.link(parts[4],pixels:Int(parts[3]) ?? 1200);mime=content?.first==0xff ? "image/jpeg":"image/png"
+                case "ink" where parts.count==5:
+                    content=doc.inkData(parts[4],pixels:Int(parts[3]) ?? 1200)
                 default:break
                 }
             }

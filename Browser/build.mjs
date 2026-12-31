@@ -20,7 +20,7 @@ for(const [src,dest] of Object.entries({
 })) await cp(lib+src,root+'lib/'+dest,{recursive:true})
 const assets=[
     'index.html','style.css','icon.svg','ui.js','browser.js','parse.js',
-    'read-worker.js','image-worker.js','print-color.js'
+    'read-worker.js','image-worker.js','print-color.js','ink-table.js','overprint.js'
 ]
 for(const file of assets)await copyFile(file,root+file)
 await import('./demo.mjs')

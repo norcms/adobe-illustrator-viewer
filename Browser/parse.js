@@ -117,16 +117,45 @@ function parseArtwork(input, Path=Path2D, {includeGuides=false,printColor=null}=
     const processColor=([c,m,y,k],tint=0)=>printColor
         ?rgb(printColor([c,m,y,k].map(n=>n*(1-tint))))
         :rgb([c,m,y].map(n=>(1-n*(1-tint))*(1-k*(1-tint))))
+    function gradientStops(source){
+        // AI writes the stops in reverse order. A midpoint belongs to the
+        // interval starting at that stop, as a percentage of its length.
+        const ordered=source.sort((a,b)=>a.position-b.position)
+        const stops=[]
+        function add(position,channels,alpha){
+            const color=channels.length===4?processColor(channels):rgb(channels)
+            stops.push([position,color+Math.round(alpha*255).toString(16).padStart(2,'0')])
+        }
+        for(let i=0;i<ordered.length;i++){
+            const a=ordered[i],b=ordered[i+1]
+            add(a.position,a.channels,a.alpha)
+            if(!b||b.position===a.position||a.channels.length!==b.channels.length)continue
+            const m=a.midpoint
+            // Canvas interpolates RGB linearly. Approximate the midpoint
+            // curve and, for print colors, convert after mixing the inks.
+            if(m===.5&&a.channels.length===3)continue
+            const power=Math.log(.5)/Math.log(Math.max(m,1-m))
+            for(let j=1;j<24;j++){
+                const t=j/24
+                const ratio=m<.5?1-(1-t)**power:t**power
+                const channels=a.channels.map((v,k)=>v+(b.channels[k]-v)*ratio)
+                add(a.position+(b.position-a.position)*t,channels,a.alpha+(b.alpha-a.alpha)*ratio)
+            }
+        }
+        return stops
+    }
     for(const g of header.matchAll(/%AI\d+_BeginGradient: ?\((.+?)\)([\s\S]*?)%AI\d+_EndGradient/g)){
         const stops=[]
         for(const stop of g[2].matchAll(/%_([-\d. ][^\r\n]*) Bs\b/g)){
             const v=stop[1].replace(/\(.*?\) /g,'').trim().split(/ +/).map(Number)
             if(v.length<6||!v.every(Number.isFinite))continue
-            const color=v.length===6?rgb([v[0],v[0],v[0]]):v.length>=12?rgb(v.slice(4,7)):processColor(v)
-            const opacity=Math.round(Math.max(0,Math.min(1,v.at(-4)))*255)
-            stops.push([Math.max(0,Math.min(1,v.at(-1)/100)),color+opacity.toString(16).padStart(2,'0')])
+            const channels=v.length===6?[v[0],v[0],v[0]]:v.length>=12?v.slice(4,7):v.slice(0,4)
+            const alpha=Math.max(0,Math.min(1,v.at(-4)))
+            const midpoint=Math.max(.01,Math.min(.99,v.at(-2)/100))
+            const position=Math.max(0,Math.min(1,v.at(-1)/100))
+            stops.push({channels,alpha,midpoint,position})
         }
-        if(stops.length)paints.set(g[1],stops)
+        if(stops.length)paints.set(g[1],gradientStops(stops))
     }
     let fonts=[]
     const ate=/\/AI11TextDocument\s*:\s*\/ASCII85Decode\s*,\s*([\s\S]*?)~>([\s\S]{0,110})/.exec(header)
@@ -241,6 +270,7 @@ function parseArtwork(input, Path=Path2D, {includeGuides=false,printColor=null}=
         return obj
     }
     let attrs=[],free=0,compound=false,lastOp,clip=false,stroke='#000000',fill='#000000',alpha=1,width=1,join=0,cap=0,dash=[],grad=null,gradName,fillRule='nonzero'
+    let gradientStroke=false,strokeGrad=null
     let shape=null,justPlaced=null,overprintFill=false,blackPlate=false
     // Xy defines a persistent paint style, or the appearance of a just-finished
     // group / placed object. Unsupported blend codes fall back to normal.
@@ -248,6 +278,8 @@ function parseArtwork(input, Path=Path2D, {includeGuides=false,printColor=null}=
         'color-dodge','color-burn','darken','lighten','difference','exclusion',
         'hue','saturation','color','luminosity']
     let blend=null,closedGroup=null,pendingAppearance=false
+    let firstCommand=0,lastCommand=0
+    const geometry=new Map()
     function paint(op){
         if(!shape)return
         const mask=clip
@@ -264,12 +296,21 @@ function parseArtwork(input, Path=Path2D, {includeGuides=false,printColor=null}=
         if(/[sbf]/i.test(op)){
             const obj=append(record('path',shape.complex?'複合路徑':'路徑'))
             Object.assign(obj,shape,{alpha,fill:/[bf]/i.test(op)?fill:null,stroke:/[sb]/i.test(op)?stroke:null,width,cap,join,dash,grad,fillRule})
+            if(obj.stroke&&(strokeGrad||(!obj.fill&&grad)))obj.strokeGrad=strokeGrad||grad
             if(blend)obj.blend=blend
             // Zero-ink CMYK fills with overprint may sit above a shadow.
             // A white canvas fill here would cover the underlying appearance.
             if((printColor||colorMode==='CMYK')&&overprintFill&&obj.fill&&!grad&&!blend){
                 if(obj.fill==='#ffffff')obj.fill=null
-                else if(blackPlate)obj.blend='multiply'
+                else if(blackPlate){
+                    obj.overprintK=blackPlate
+                    obj.blend='multiply'
+                }
+            }
+            if(obj.box&&obj.fill&&!mask&&!obj.stroke&&!obj.blend&&alpha===1&&
+               obj.box[2]-obj.box[0]<=80&&obj.box[3]-obj.box[1]<=80&&
+               (!grad||grad.stops.every(s=>s[1].endsWith('ff')))){
+                geometry.set(obj,[firstCommand,lastCommand])
             }
             // Illustrator emits the clipping path last. Its fill is a backdrop
             // to the clipped art, not an opaque cover over the entire group.
@@ -278,7 +319,7 @@ function parseArtwork(input, Path=Path2D, {includeGuides=false,printColor=null}=
                 parent.children.unshift(obj)
             }
         }
-        shape=null;grad=null
+        shape=null;grad=null;strokeGrad=null
     }
     for(const match of content.matchAll(/[^\r\n]+/g)){
         let ln=match[0].trim()
@@ -339,7 +380,8 @@ function parseArtwork(input, Path=Path2D, {includeGuides=false,printColor=null}=
             if(op===op.toUpperCase())stroke=col
             else{
                 fill=col
-                blackPlate=vals.length>=4&&vals[0]===0&&vals[1]===0&&vals[2]===0&&vals[3]>0
+                blackPlate=vals.length>=4&&vals[0]===0&&vals[1]===0&&vals[2]===0&&vals[3]>0?
+                    Math.min(1,vals[3]*(1-Number(spot?.[1]||0))):0
             }
         }else if(op==='O')overprintFill=+tokens[0]===1
         else if(op==='XR')fillRule=+tokens[0]?'evenodd':'nonzero'
@@ -365,14 +407,23 @@ function parseArtwork(input, Path=Path2D, {includeGuides=false,printColor=null}=
                 if(m[2]==='j')join=+m[1]
             }
             if(op==='d')dash=(/\[(.*?)\]/.exec(ln)?.[1]||'').split(/\s+/).map(Number).filter(x=>x>0)
-        }else if(op==='Bg')gradName=/\((.+?)\)/.exec(ln)?.[1]
+        }else if(op==='Bb')gradientStroke=tokens[0]==='1'
+        else if(op==='BB'){gradientStroke=false;gradName=null}
+        else if(op==='Bg')gradName=/\((.+?)\)/.exec(ln)?.[1]
         else if(op==='Xm'&&paints.has(gradName)){
-            const [x,y,,,x0,y0]=tokens.map(Number);grad={start:[x0,y0,x0+x,y0+y],stops:paints.get(gradName)}
+            const [x,y,,,x0,y0]=tokens.map(Number)
+            const gradient={start:[x0,y0,x0+x,y0+y],stops:paints.get(gradName)}
+            if(gradientStroke)strokeGrad=gradient
+            else grad=gradient
         }else if(['m','l','L','c','C','V','v','Y','y'].includes(op)){
             let v=tokens.slice(0,-1).map(Number)
             if(!v.every(Number.isFinite))continue
-            if(op==='m'&&!shape)shape={path:new Path(),box:null,complex:compound}
+            if(op==='m'&&!shape){
+                firstCommand=match.index
+                shape={path:new Path(),box:null,complex:compound}
+            }
             if(!shape)continue
+            lastCommand=match.index+match[0].length
             if(op==='m')shape.path.moveTo(v[0],v[1])
             else if(op.toLowerCase()==='l')shape.path.lineTo(v[0],v[1])
             else{
@@ -391,7 +442,7 @@ function parseArtwork(input, Path=Path2D, {includeGuides=false,printColor=null}=
                 Object.assign(guide,shape,{guide:true,visible:false,original:false,fill:null,stroke:'#00bccc',
                     width:1,cap:0,join:0,dash:[4,3],fillRule:'nonzero',alpha:1})
             }
-            shape=null;clip=false;grad=null
+            shape=null;clip=false;grad=null;strokeGrad=null
         }else if(op==='h')shape?.path.closePath()
         else if(op==='W')clip=true
         else if(op==='*u')compound=true
@@ -421,6 +472,40 @@ function parseArtwork(input, Path=Path2D, {includeGuides=false,printColor=null}=
         return true
     }
     settle(root)
+    // Illustrator may emit a fallback fill plus multiple appearances over the
+    // same outline. Alpha on coincident edges should not accumulate. Compare
+    // actual drawing commands only after matching bounds, and retain every
+    // item so hiding the top appearance still reveals the one below.
+    function sameOutline(a,b){
+        const ar=geometry.get(a),br=geometry.get(b)
+        const left=content.slice(...ar),right=content.slice(...br)
+        if(left===right)return true
+        // Gradient metadata can be repeated between individual subpaths.
+        const drawing=s=>s.match(/^(?:[-+.\d ]+ [mLlCcVvYy]|h)$/gm)?.join('\n')
+        const signature=drawing(left)
+        return !!signature&&signature===drawing(right)
+    }
+    function outlineRun(o,seen){
+        if(geometry.has(o)){
+            const key=o.fillRule+':'+o.box.join(',')
+            const prev=seen.get(key)
+            if(prev&&sameOutline(prev,o))prev.coveredBy=o.id
+            seen.set(key,o)
+            return [1,Number(o.complex)]
+        }
+        const boundary=o.type!=='group'||o.clip||o.blend||o.isolated||o.knockout||o.alpha<1
+        if(boundary)seen=new Map()
+        let count=0,compoundCount=0,eligible=!boundary
+        for(const child of o.children){
+            const stats=outlineRun(child,seen)
+            if(!stats)eligible=false
+            else {count+=stats[0];compoundCount+=stats[1]}
+        }
+        if(!eligible||!count)return
+        if(count>=3&&compoundCount>0)o.fineRun=true
+        return [count,compoundCount]
+    }
+    outlineRun(root,new Map())
     if(!boards.length && fallback)board(fallback[0],fallback[3],fallback[2]-fallback[0],fallback[3]-fallback[1],'畫板 1')
     if(!boards.length&&root.box){
         const [x,y,r,t]=root.box;board(x,t,r-x,t-y,'圖稿範圍')

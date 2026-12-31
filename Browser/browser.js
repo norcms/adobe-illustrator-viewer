@@ -66,7 +66,7 @@ export function createFileController({load,close,command,notify}){
         await task.promise
         return canvas
     }
-    function match(job,name,size){
+    function match(job,name,size,keepInk){
         if(job.closed)return
         const file=job.assets.get(key(name))
         if(!file)return
@@ -82,8 +82,8 @@ export function createFileController({load,close,command,notify}){
             }
             const reset=()=>{w.terminate();job.images=null;done()}
             const timeout=setTimeout(reset,30000)
-            job.end=reset;w.onerror=reset;w.onmessage=e=>done(e.data.img)
-            w.postMessage({file,size})
+            job.end=reset;w.onerror=reset;w.onmessage=e=>done(e.data)
+            w.postMessage({file,size,keepInk})
         })
     }
     function choose(entry,assets){
@@ -107,7 +107,7 @@ export function createFileController({load,close,command,notify}){
             job.worker.terminate()
             try{
                 hydrate(meta)
-                meta.readLink=(name,size)=>match(job,name,size)
+                meta.readLink=(name,size,keepInk)=>match(job,name,size,keepInk)
                 meta.renderPage=(idx,size)=>page(job,idx,size)
                 const opened=await load(meta,()=>request===job)
                 if(active===job)finish(opened)

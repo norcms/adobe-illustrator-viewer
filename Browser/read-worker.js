@@ -94,10 +94,33 @@ class PathRecord {
     bezierCurveTo(a,b,c,d,x,y){put(2,a,b,c,d,x,y);this.end=used}
     closePath(){put(3);this.end=used}
 }
-function parseNative(bytes,meta){
+// Use the same 17-point-per-channel print grid as the Mac renderer.
+// The web worker converts the grid using the bundled qcms profile.
+async function printGrid(){
+    importScripts('print-color.js','ink-table.js')
+    const size=17**4
+    const colors=new Uint8Array(size*4)
+    for(let i=0;i<size;i++){
+        let n=i
+        for(let c=3;c>=0;c--){colors[4*i+c]=Math.round((n%17)*255/16);n=Math.floor(n/17)}
+    }
+    await printToRGB(colors)
+    const table=new Uint8Array(size*3)
+    for(let i=0;i<size;i++)for(let c=0;c<3;c++)table[3*i+c]=colors[4*i+c]
+    return table
+}
+async function parseNative(bytes,meta){
     progress('正在整理畫板、圖層及路徑…')
     coords=new Float32Array(65536)
-    const data=parseArtwork(bytes.buffer,PathRecord)
+    let table=null
+    if(/%AI9_ColorModel:\s*2\b/.test(asText(bytes.subarray(0,1024*1024)))){
+        try{table=await printGrid()}catch{}
+    }
+    const data=parseArtwork(bytes.buffer,PathRecord,{printColor:table&&makePrintConverter(table)})
+    if(table){
+        data.printTable=table
+        data.printProfile='CMYK 螢幕模擬'
+    }
     if(data.boards.length||data.layers.length){
         // Retain just the actual embedded pixels, not the whole decoded PS buffer.
         for(const item of data.images)if(item.pixel)item.pixel.pixels=item.pixel.pixels.slice()
@@ -137,11 +160,12 @@ async function inspect(file){
         }catch{}
         try{bytes=privateData(pages)}catch(e){reason=e.message}
     }else fail('無法辨認格式，請開啟 .ai、.ait、PDF 或相容的 EPS。')
-    if(bytes)try{parseNative(bytes,meta)}catch(error){reason=error.message}
+    if(bytes)try{await parseNative(bytes,meta)}catch(error){reason=error.message}
     if(!meta.native&&!meta.pages.length&&!meta.thumbnail)fail(reason||'找不到可預覽的圖稿。')
     const transfers=[]
     if(meta.parsed){
         transfers.push(meta.coords.buffer)
+        if(meta.parsed.printTable)transfers.push(meta.parsed.printTable.buffer)
         for(const o of meta.parsed.images)if(o.pixel)transfers.push(o.pixel.pixels.buffer)
     }
     progress('正在繪製圖稿…')

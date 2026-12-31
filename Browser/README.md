@@ -54,6 +54,9 @@ npm run build --prefix Browser
 ```sh
 npm test --prefix Browser
 node tests/test.cjs
+node tests/gradients.cjs
+node tests/outlines.cjs
+node tests/overprint.cjs
 ```
 
 Docker 建置時會自動執行瀏覽器 Worker 測試。網頁使用 pdf-lib、PDF.js、fzstd、fflate，以及隨 PDF.js 發佈的 qcms、字體、字元映射與色彩設定檔。建置輸出在 `lib/` 內保留第三方授權。

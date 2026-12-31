@@ -1,5 +1,37 @@
 import {createFileController,copyText} from './browser.js'
 
+function gradientPaint(ctx,solid,gradient){
+    if(!gradient)return solid
+    const paint=ctx.createLinearGradient(...gradient.start)
+    for(const [offset,color] of gradient.stops)paint.addColorStop(offset,color)
+    return paint
+}
+
+// Resolve supersampled coverage with a box filter. Ordinary image scaling can
+// blur a one-pixel stem. Weight colors by alpha to avoid dark edge fringes.
+function resolveCoverage(source,target,width,height,scale){
+    const pitch=width*scale*4
+    let out=0
+    for(let y=0;y<height;y++){
+        for(let x=0;x<width;x++){
+            let a=0,r=0,g=0,b=0
+            for(let row=0;row<scale;row++){
+                let i=(y*scale+row)*pitch+x*scale*4
+                for(let col=0;col<scale;col++,i+=4){
+                    const alpha=source[i+3]
+                    a+=alpha
+                    r+=alpha*source[i];g+=alpha*source[i+1];b+=alpha*source[i+2]
+                }
+            }
+            if(a){
+                target[out]=r/a;target[out+1]=g/a;target[out+2]=b/a
+                target[out+3]=a/(scale*scale)
+            }
+            out+=4
+        }
+    }
+}
+
 function start(){
     const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)]
     const make=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
@@ -107,7 +139,7 @@ function start(){
             const corners=[[x0,y0],[x1,y0],[x0,y1],[x1,y1]]
             const xs=corners.map(([x,y])=>t.a*x+t.c*y+t.e)
             const ys=corners.map(([x,y])=>t.b*x+t.d*y+t.f)
-            const pad=2+Math.ceil((o.strokeExtent||0)*Math.max(Math.hypot(t.a,t.b),Math.hypot(t.c,t.d)))
+            const pad=2+Math.ceil((o.strokeExtent||o.width||0)*Math.max(Math.hypot(t.a,t.b),Math.hypot(t.c,t.d)))
             const x=Math.max(0,Math.floor(Math.min(...xs))-pad)
             const y=Math.max(0,Math.floor(Math.min(...ys))-pad)
             const w=Math.min(c.canvas.width,Math.ceil(Math.max(...xs))+pad)-x
@@ -164,9 +196,40 @@ function start(){
             c.drawImage(buffer,x,y,w,h)
             buffer.width=buffer.height=0
         }
-        function paint(c,o,knockout=false){
+        // Render small runs of opaque compound outlines at higher resolution.
+        // Compensate only a fraction of a device pixel, independent of document
+        // units. At high zoom preserve the exact original contours.
+        function paintFineRun(c,o){
+            const {x,y,w,h,t}=region(c,o)
+            if(!(w>0&&h>0))return true
+            const resolution=Math.max(Math.hypot(t.a,t.b),Math.hypot(t.c,t.d))
+            if(resolution<0.3||resolution>2.5||w*h>210000||w>3800||h>3800)return false
+            const scale=w*h<90000?4:2
+            const buffer=make('canvas')
+            buffer.width=w*scale;buffer.height=h*scale
+            const ink=buffer.getContext('2d',{willReadFrequently:true})
+            if(!ink)return false
+            ink.scale(scale,scale)
+            ink.transform(t.a,t.b,t.c,t.d,t.e-x,t.f-y)
+            const weight=Math.min(1,resolution*1.6,2.5-resolution)/resolution
+            if(o.path)paint(ink,o,false,0)
+            else for(const child of o.children)paint(ink,child,false,weight)
+            const resolved=ink.createImageData(w,h)
+            resolveCoverage(ink.getImageData(0,0,w*scale,h*scale).data,resolved.data,w,h,scale)
+            ink.putImageData(resolved,0,0)
+            c.save()
+            c.setTransform(1,0,0,1,0,0)
+            c.drawImage(buffer,0,0,w,h,x,y,w,h)
+            c.restore()
+            buffer.width=buffer.height=0
+            return true
+        }
+        function paint(c,o,knockout=false,fineWeight=null){
             if(!o.visible||!within(o,board))return
             if(solo&&!ancestor(o,solo)&&!ancestor(solo,o))return
+            if(o.coveredBy!=null&&shown(doc.nodes[o.coveredBy]))return
+            const fineRule=o.strokeGrad&&!o.fill&&!o.blend&&o.width<4
+            if(fineWeight===null&&!knockout&&(o.fineRun||fineRule)&&c.getTransform&&paintFineRun(c,o))return
             c.save()
             if(knockout&&o.path&&o.fill){
                 // Knock out the previous silhouette before applying the next
@@ -183,18 +246,28 @@ function start(){
             if(o.type==='group'&&(o.blend||o.isolated||o.knockout||o.alpha<1)){
                 compositeGroup(c,o)
             }else if(o.path){
-                if(o.fill){
-                    c.fillStyle=o.fill
-                    if(o.grad){
-                        const g=c.createLinearGradient(...o.grad.start)
-                        for(const [pos,color] of o.grad.stops)g.addColorStop(pos,color)
-                        c.fillStyle=g
+                if(o.inkPaint&&o.inkPaint.sources.every(shown)){
+                    const {canvas,box:[l,b,r,t]}=o.inkPaint
+                    c.save()
+                    c.clip(o.path,o.fillRule)
+                    c.globalCompositeOperation='source-over'
+                    c.translate(l,t);c.scale(1,-1)
+                    c.drawImage(canvas,0,0,r-l,t-b)
+                    c.restore()
+                }else if(o.fill){
+                    c.fillStyle=gradientPaint(c,o.fill,o.grad)
+                    if(fineWeight>0){
+                        c.strokeStyle=c.fillStyle
+                        c.lineWidth=fineWeight*(o.grad ? .28 : .30)
+                        c.lineJoin='round'
+                        c.stroke(o.path)
                     }
                     if(o.blend!=='soft-light'||hasStandardSoftLight()||!softFill(c,o))
                         c.fill(o.path,o.fillRule)
                 }
                 if(o.stroke&&o.width>0){
-                    c.strokeStyle=o.stroke;c.lineWidth=o.width;c.lineJoin=['miter','round','bevel'][o.join]||'miter'
+                    c.strokeStyle=gradientPaint(c,o.stroke,o.strokeGrad)
+                    c.lineWidth=o.width;c.lineJoin=['miter','round','bevel'][o.join]||'miter'
                     c.lineCap=['butt','round','square'][o.cap]||'butt';c.setLineDash(o.dash);c.stroke(o.path)
                 }
             }else if(o.type==='image'){
@@ -209,7 +282,7 @@ function start(){
                     if(g.stroke){c.strokeStyle=g.stroke;c.lineWidth=g.weight;c.lineJoin='round';c.strokeText(g.ch,0,0)}
                     c.fillText(g.ch,0,0);c.restore()
                 }
-            }else for(const child of o.children)paint(c,child)
+            }else for(const child of o.children)paint(c,child,false,fineWeight)
             c.restore()
         }
         for(const o of doc.root.children)paint(ctx,o)
@@ -633,14 +706,27 @@ function start(){
         // Load visible and preview-less assets first. Size each decode to the
         // placed extent rather than decoding every source at full resolution.
         const maxPixels=new Map()
+        const inkLinks=new Set()
+        const overprints=d.printTable?d.nodes.filter(o=>o.overprintK>0&&o.overprintK<1&&o.box):[]
+        let inkChecks=250000
         for(const o of linked){
             const extent=o.box?Math.max(o.box[2]-o.box[0],o.box[3]-o.box[1]):600
-            const size=Math.max(512,Math.min(linked.length>16?2048:3200,Math.ceil(extent*2.6)))
+            const cap=linked.length>16?Math.max(2048,Math.ceil(extent*1.1)):3200
+            const size=Math.max(512,Math.min(3200,cap,Math.ceil(extent*2.6)))
             maxPixels.set(o.name,Math.max(size,maxPixels.get(o.name)||0))
+            if(o.box&&/\.(?:psd|tiff?)$/i.test(o.name)){
+                for(const path of overprints){
+                    if(--inkChecks<0)break
+                    const [l,b,r,t]=path.box
+                    if(o.id<path.id&&l<o.box[2]&&r>o.box[0]&&b<o.box[3]&&t>o.box[1]){
+                        inkLinks.add(o.name);break
+                    }
+                }
+            }
         }
         const priority=o=>(within(o,current())?2:0)+(o.pixel?0:1)
         linked.sort((a,b)=>priority(b)-priority(a))
-        let budget=95000000,updated=0
+        let budget=95000000,inkBudget=22000000,updated=0
         for(const item of linked){
             if(doc!==d)return
             if(!item.linked||!item.name||item.name.length>255)continue
@@ -648,18 +734,31 @@ function start(){
             if(!files.has(key)){
                 const size=Math.min(maxPixels.get(key),Math.floor(Math.sqrt(budget)))
                 if(size<128)continue
-                let img
-                try{img=await d.readLink(key,size)}catch{}
+                let result
+                try{result=await d.readLink(key,size,inkLinks.has(key)&&size*size<=inkBudget)}catch{}
                 if(doc!==d)return
+                const {img,ink}=result||{}
                 if(img)budget-=(img.naturalWidth||img.width)*(img.naturalHeight||img.height)
-                files.set(key,img)
+                if(ink)inkBudget-=ink.width*ink.height
+                files.set(key,result)
             }
-            if(files.get(key)){
-                item.bitmap=files.get(key);item.high=true
-                if(within(item,current())&&performance.now()-updated>460){invalidate();updated=performance.now()}
+            if(files.get(key)?.img){
+                const {img,ink}=files.get(key)
+                item.bitmap=img;item.high=true
+                if(ink)item.ink=ink
+                if(d.nodes.length<10000&&within(item,current())&&performance.now()-updated>460){
+                    invalidate()
+                    updated=performance.now()
+                }
             }
         }
-        if(doc===d){flush();thumbs();details()}
+        if(doc===d){
+            if(inkLinks.size){
+                prepareInkPaint(d,d.printTable)
+                for(const item of linked)delete item.ink
+            }
+            flush();thumbs();details()
+        }
     }
     async function load(meta,isCurrent){
         const d=meta.parsed??{boards:[],root:{children:[]},layers:[],stories:[],images:[],nodes:[],warnings:[]}

@@ -25,7 +25,16 @@ function packbits(src,row){
     }
     if(q!==row.length)invalid()
 }
-async function psd(file,max){
+// Keep a preview-sized copy of native ink channels only for overprint requests.
+// printToRGB mutates its input, and the alpha channel is applied separately.
+async function convertPreview(result,reply){
+    const {width,height,data}=result
+    if(reply&&data.byteLength<=3200*3200*4){
+        reply.ink={width,height,pixels:data.slice()}
+    }
+    await printToRGB(data)
+}
+async function psd(file,max,reply){
     const header=await read(file,0,30)
     if(header.getUint32(0)!==0x38425053||header.getUint16(4)!==1||header.getUint16(22)!==8)invalid()
     const channels=header.getUint16(12),h=header.getUint32(14),w=header.getUint32(18)
@@ -69,7 +78,7 @@ async function psd(file,max){
     if(cmyk){
         // PSD stores the complement of each CMYK component.
         for(let j=0;j<rgba.length;j++)rgba[j]=255-rgba[j]
-        await printToRGB(rgba)
+        await convertPreview(result,reply)
     }
     for(let j=0;j<rgba.length;j+=4){
         rgba[j+3]=alpha?alphaPlane[j/4]:255
@@ -105,7 +114,7 @@ function lzw(src,dst){
     }
     if(q!==dst.length)invalid()
 }
-async function tiff(file,max){
+async function tiff(file,max,reply){
     if(file.size>256*1024*1024)invalid()
     const dv=new DataView(await file.arrayBuffer()),le=dv.getUint16(0)===0x4949
     const u16=p=>dv.getUint16(p,le),u32=p=>dv.getUint32(p,le)
@@ -147,7 +156,7 @@ async function tiff(file,max){
             if(alphas)alphas[q/4]=block[pos+(cmyk?4:3)]
         }
     }
-    if(cmyk)await printToRGB(rgba)
+    if(cmyk)await convertPreview(result,reply)
     for(let j=0;j<rgba.length;j+=4)rgba[j+3]=alphas?alphas[j/4]:255
     return createImageBitmap(result)
 }
@@ -193,9 +202,9 @@ async function eps(file,max){
     if(jpg.numComponents===4)await printToRGB(data)
     return createImageBitmap(new ImageData(new Uint8ClampedArray(data.buffer,data.byteOffset,data.length),width,height))
 }
-async function render(file,size){
-    if(/\.psd$/i.test(file.name))return psd(file,size)
-    if(/\.tiff?$/i.test(file.name))return tiff(file,size)
+async function render(file,size,reply){
+    if(/\.psd$/i.test(file.name))return psd(file,size,reply)
+    if(/\.tiff?$/i.test(file.name))return tiff(file,size,reply)
     if(/\.eps$/i.test(file.name))return eps(file,size)
     if(!/\.(?:png|webp|jpg|jpeg|avif|gif|heic)$/i.test(file.name))invalid()
     const img=await createImageBitmap(file)
@@ -205,9 +214,11 @@ async function render(file,size){
     finally{img.close()}
 }
 onmessage=async e=>{
-    const {file,size}=e.data
+    const {file,size,keepInk}=e.data
     try{
-        const img=await render(file,size)
-        postMessage({img},[img])
+        const reply={}
+        const img=await render(file,size,keepInk===true?reply:null)
+        reply.img=img
+        postMessage(reply,reply.ink?[img,reply.ink.pixels.buffer]:[img])
     }catch{postMessage({unavailable:true})}
 }

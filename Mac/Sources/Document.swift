@@ -161,23 +161,118 @@ final class Artwork {
         return encode(img)
     }
     // Resolve only matching files directly inside the package's sibling Links folder.
-    func link(_ name:String,pixels:Int) -> Data? {
-        let limit=max(128,min(pixels,3200))
+    private func validatedLink(_ name:String) -> URL? {
+        guard !name.isEmpty,name.count<256,!name.hasPrefix("."),!name.contains("/"),!name.contains("\\"),!name.contains("\0") else{return nil}
         let folder=url.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent("Links",isDirectory:true)
         let file=folder.appendingPathComponent(name)
-        guard !name.isEmpty,name.count<256,!name.hasPrefix("."),!name.contains("/"),!name.contains("\\"),!name.contains("\0"),
-              ["eps","psd","png","tif","tiff","jpeg","jpg","webp","heic"].contains(file.pathExtension.lowercased()),
+        guard ["eps","psd","png","tif","tiff","jpeg","jpg","webp","heic"].contains(file.pathExtension.lowercased()),
               folder.resolvingSymlinksInPath().path == folder.path,
               file.resolvingSymlinksInPath().path == file.path,
-              let p=try? file.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey]),p.isRegularFile==true,(p.fileSize ?? 0)<1024*1024*1024 else{return nil}
+              let p=try? file.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey]),p.isRegularFile==true,
+              let size=p.fileSize,size>0,size<1024*1024*1024 else{return nil}
+        return file
+    }
+    func link(_ name:String,pixels:Int) -> Data? {
+        guard let file=validatedLink(name) else{return nil}
+        let limit=max(128,min(pixels,3200))
         if file.pathExtension.lowercased()=="eps"{
             guard let image=EmbeddedEPS.image(file:file,pixels:limit) else{return nil}
             return encode(image,asJPG:true)
+        }
+        if Self.unspecifiedExtraSample(file),
+           let (image,w,h)=Self.plateSource(file,pixels:limit,skipExtra:true,forDisplay:true),
+           let space=CGColorSpace(name:CGColorSpace.sRGB),
+           let ctx=CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:0,
+                             space:space,bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue) {
+            ctx.interpolationQuality = .high
+            ctx.draw(image,in:CGRect(x:0,y:0,width:w,height:h))
+            if let preview=ctx.makeImage(){return encode(preview,asJPG:true)}
         }
         guard let src=CGImageSourceCreateWithURL(file as CFURL,nil) else{return nil}
         let opts=[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceThumbnailMaxPixelSize:limit,kCGImageSourceCreateThumbnailWithTransform:true] as CFDictionary
         guard let img=CGImageSourceCreateThumbnailAtIndex(src,0,opts) else{return nil}
         let opaque=[CGImageAlphaInfo.none,.noneSkipFirst,.noneSkipLast].contains(img.alphaInfo)
         return encode(img,asJPG:opaque)
+    }
+
+    // ImageIO can interpret a fifth, unspecified TIFF sample as transparency.
+    // Read the primary IFD directly because the TIFF dictionary omits tag 338.
+    // Only accept a single inline SHORT explicitly set to 0. Values 1 and 2
+    // represent real associated and unassociated alpha respectively.
+    private static func unspecifiedExtraSample(_ file:URL)->Bool {
+        guard ["tif","tiff"].contains(file.pathExtension.lowercased()),
+              let handle=try? FileHandle(forReadingFrom:file) else{return false}
+        defer{try? handle.close()}
+        guard let header=try? handle.read(upToCount:8),header.count==8 else{return false}
+        let le=header.starts(with:[73,73,42,0])
+        guard le || header.starts(with:[77,77,0,42]) else{return false}
+        func value(_ data:Data,_ pos:Int,_ length:Int)->Int {
+            (0..<length).reduce(0){$0 | (Int(data[pos+(le ? $1:length-1-$1)])<<($1*8))}
+        }
+        let offset=value(header,4,4)
+        guard offset>=8,(try? handle.seek(toOffset:UInt64(offset))) != nil,
+              let size=try? handle.read(upToCount:2),size.count==2 else{return false}
+        let count=value(size,0,2)
+        guard (1...4096).contains(count),let entries=try? handle.read(upToCount:12*count),
+              entries.count==12*count else{return false}
+        for i in stride(from:0,to:entries.count,by:12) where value(entries,i,2)==338 {
+            return value(entries,i+2,2)==3 && value(entries,i+4,4)==1 && value(entries,i+8,2)==0
+        }
+        return false
+    }
+    private static func plateSource(_ file:URL,pixels:Int,skipExtra:Bool,forDisplay:Bool=false)->(CGImage,Int,Int)? {
+        let options=[kCGImageSourceShouldCache:false] as CFDictionary
+        guard ["psd","tif","tiff"].contains(file.pathExtension.lowercased()),
+              let src=CGImageSourceCreateWithURL(file as CFURL,options),
+              let meta=CGImageSourceCopyPropertiesAtIndex(src,0,options) as? [CFString:Any],
+              meta[kCGImagePropertyColorModel] as? String == "CMYK",
+              meta[kCGImagePropertyDepth] as? Int == 8,
+              (meta[kCGImagePropertyOrientation] as? Int ?? 1)==1,
+              let w=meta[kCGImagePropertyPixelWidth] as? Int,let h=meta[kCGImagePropertyPixelHeight] as? Int,
+              (1...32000).contains(w),(1...32000).contains(h),w*h<=80_000_000,
+              var image=CGImageSourceCreateImageAtIndex(src,0,options),
+              image.width==w,image.height==h,image.bitsPerComponent==8,
+              let space=image.colorSpace,space.model == .cmyk else{return nil}
+        if skipExtra {
+            guard image.bitsPerPixel==40,image.alphaInfo == .last,let provider=image.dataProvider else{return nil}
+            var profile=space
+            if forDisplay,meta[kCGImagePropertyProfileName]==nil,
+               let url=Bundle.main.url(forResource:"print",withExtension:"icc"),
+               let bytes=try? Data(contentsOf:url),let generic=CGColorSpace(iccData:bytes as CFData),
+               generic.model == .cmyk {profile=generic}
+            // Reuse the unpremultiplied samples before downsampling. Replacing
+            // alpha on an already converted thumbnail cannot restore lost ink.
+            guard let opaque=CGImage(width:w,height:h,bitsPerComponent:8,bitsPerPixel:40,
+                bytesPerRow:image.bytesPerRow,space:profile,
+                bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.noneSkipLast.rawValue),
+                provider:provider,decode:image.decode,shouldInterpolate:true,intent:image.renderingIntent) else{return nil}
+            image=opaque
+        }
+        let limit=max(128,min(pixels,3200))
+        let scale=min(1,Double(limit)/Double(max(w,h)))
+        let width=max(1,Int((Double(w)*scale).rounded()))
+        let height=max(1,Int((Double(h)*scale).rounded()))
+        return (image,width,height)
+    }
+    // Preserve the source inks for overprint. ImageIO's thumbnail path converts
+    // CMYK to RGB before resampling, losing the distinction between K and CMY.
+    // The response starts with two little-endian UInt32s, then interleaved CMYK8.
+    func inkData(_ name:String,pixels:Int) -> Data? {
+        guard let file=validatedLink(name),
+              let (image,width,height)=Self.plateSource(file,pixels:pixels,skipExtra:Self.unspecifiedExtraSample(file)),
+              let space=image.colorSpace else{return nil}
+        var result=Data(count:8+width*height*4)
+        let success=result.withUnsafeMutableBytes { (bytes:UnsafeMutableRawBufferPointer) -> Bool in
+            bytes.storeBytes(of:UInt32(width).littleEndian,as:UInt32.self)
+            bytes.storeBytes(of:UInt32(height).littleEndian,toByteOffset:4,as:UInt32.self)
+            guard let start=bytes.baseAddress,
+                  let ctx=CGContext(data:start.advanced(by:8),width:width,height:height,
+                      bitsPerComponent:8,bytesPerRow:width*4,space:space,
+                      bitmapInfo:CGImageAlphaInfo.none.rawValue) else{return false}
+            ctx.interpolationQuality = .high
+            ctx.draw(image,in:CGRect(x:0,y:0,width:width,height:height))
+            return true
+        }
+        return success ? result:nil
     }
 }

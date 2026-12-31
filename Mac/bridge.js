@@ -4,7 +4,8 @@ function copyText(text){sendToApp('copy',text)}
 function createFileController({load,close,command,notify}){
     const $=sel=>document.querySelector(sel)
     const pendingFonts=new Map()
-    const converter=fetch('print.rgb').then(r=>r.arrayBuffer()).then(b=>makePrintConverter(new Uint8Array(b))).catch(()=>null)
+    const table=fetch('print.rgb').then(r=>r.arrayBuffer()).then(b=>new Uint8Array(b)).catch(()=>null)
+    const converter=table.then(t=>t&&makePrintConverter(t))
     let revision=0,current=null,job=null
     function clearFonts(id){
         for(const [k,faces] of pendingFonts)if(k!==id){
@@ -32,12 +33,23 @@ function createFileController({load,close,command,notify}){
         data.packageFonts=[...loaded.keys()]
         for(const s of data.stories)for(const g of s.glyphs)if(loaded.has(g.font))g.face=loaded.get(g.font)
     }
-    function getImage(url){
-        return new Promise((resolve,reject)=>{
+    async function fetchAsset(url,asImage){
+        const controller=new AbortController()
+        const timer=setTimeout(()=>controller.abort(),20000)
+        try{
+            const res=await fetch(url,{signal:controller.signal})
+            return await (asImage?res.blob():res.arrayBuffer())
+        }finally{clearTimeout(timer)}
+    }
+    async function getImage(url){
+        // Use the actual transcoded content type, not the source extension.
+        const source=URL.createObjectURL(await fetchAsset(url,true))
+        try{
             const img=new Image()
-            img.onload=()=>resolve(img);img.onerror=()=>reject(Error('影像讀取失敗'))
-            img.src=url
-        })
+            img.src=source
+            await img.decode()
+            return img
+        }finally{URL.revokeObjectURL(source)}
     }
     function loading(text){
         $('#about').close();$('#message').hidden=true;$('#loading').hidden=false
@@ -70,7 +82,12 @@ function createFileController({load,close,command,notify}){
                 if(!valid())return
                 const printColor=await converter
                 meta.parsed=parseArtwork(bytes,Path2D,{includeGuides:true,printColor})
-                if(printColor)meta.parsed.printProfile='CGATS 001 · CMYK 模擬'
+                if(printColor&&meta.parsed.colorMode==='CMYK'){
+                    meta.parsed.printProfile='CGATS 001 · CMYK 模擬'
+                    meta.parsed.printTable=await table
+                }
+                // Retain the actual embedded rasters, not their entire backing stream.
+                for(const item of meta.parsed.images)if(item.pixel)item.pixel.pixels=item.pixel.pixels.slice()
                 await addFonts(meta,meta.parsed,url,valid)
             }catch(err){
                 if(!meta.pages?.length&&!meta.thumbnail)throw err
@@ -79,7 +96,21 @@ function createFileController({load,close,command,notify}){
         }
         if(!valid())return
         if(meta.thumbnail)meta.thumbnail=url+'thumbnail'
-        meta.readLink=(name,size)=>getImage(url+'link/'+size+'/'+encodeURIComponent(name))
+        meta.readLink=async(name,size,keepInk)=>{
+            const target=size+'/'+encodeURIComponent(name)
+            const img=await getImage(url+'link/'+target)
+            if(keepInk&&valid()){
+                try{
+                    const inkURL=url+'ink/'+Math.min(1800,size)+'/'+encodeURIComponent(name)
+                    const data=await fetchAsset(inkURL,false)
+                    const header=new DataView(data)
+                    const width=header.getUint32(0,true),height=header.getUint32(4,true)
+                    if(width*height*4+8===data.byteLength)
+                        return {img,ink:{width,height,pixels:new Uint8Array(data,8)}}
+                }catch{} // An RGB preview is still usable without native ink data.
+            }
+            return {img}
+        }
         meta.renderPage=(n,size)=>getImage(url+'page/'+(n+1)+'/'+size)
         const doc=await load(meta,valid)
         if(!doc||!valid())return

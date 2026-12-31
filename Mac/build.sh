@@ -14,7 +14,7 @@ fi
 mkdir -p "$APP/Contents/"{MacOS,Resources,Frameworks} "$CLANG_MODULE_CACHE_PATH"
 cp Mac/Sources/Info.plist "$APP/Contents/"
 cp Mac/vendor/libzstd.1.dylib "$APP/Contents/Frameworks/"
-cp Mac/vendor/LICENSE-zstd.txt Mac/vendor/LICENSE-ICC.txt "$APP/Contents/Resources/"
+cp Mac/vendor/LICENSE-zstd.txt Mac/vendor/LICENSE-ICC.txt Mac/vendor/print.icc "$APP/Contents/Resources/"
 if [[ ! -f work/mac/print.rgb || Mac/Tools/Palette.swift -nt work/mac/print.rgb || Mac/vendor/print.icc -nt work/mac/print.rgb ]]; then
   swiftc -O -module-cache-path "$CLANG_MODULE_CACHE_PATH" Mac/Tools/Palette.swift -o work/mac/Palette
   work/mac/Palette

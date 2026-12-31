@@ -33,6 +33,9 @@ npm ci --prefix Browser --omit=optional --ignore-scripts
 npm run build --prefix Browser
 npm test --prefix Browser
 node tests/test.cjs
+node tests/gradients.cjs
+node tests/outlines.cjs
+node tests/overprint.cjs
 ```
 
 原生圖層可用程度視乎檔案版本及儲存設定。部分檔案只能顯示 PDF 頁面或內嵌縮圖。色彩、字體及透明效果可能與原稿不同，請勿用作印刷校樣。
